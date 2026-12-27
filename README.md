@@ -4,11 +4,15 @@
 
 与手表端配套的 Android 手机应用，用蓝牙和电脑上的 Class Widgets 2 沟通。电脑端**不需要另装插件**：手机与手表共用同一个 `com.kryon.cw2watch`（「手表课表 · CW2 Watch」）插件和同一套 BLE 协议。
 
-- 包名：`com.kryon.cw2phone`　应用名：CW2 课表　当前版本：**v0.4.0-beta.1（4）**
+- 包名：`com.kryon.cw2phone`　应用名：CW2 课表　当前版本：**v0.4.0-beta.2（5）**
 - 安装包：[`CW2Phone.apk`](CW2Phone.apk)（约 5.5 MB，Android 12 / API 31 及以上）
 - 源码：`src/com/kryon/cw2phone/`（Java，平台 View；液态玻璃由开源库渲染，见下）
 
-## v0.4.0-beta.1（最新测试版）更新
+## v0.4.0-beta.2（最新测试版）更新
+
+- **修复连接假死 / 扫不到手机**：如果上一次电脑端异常退出（或重启 CW2 时没有正常断开），手机可能仍停在 STATE_CONNECTED、一直在等电脑订阅通知，既不广播又收不到电脑消息（界面显示「已连接电脑，正在握手…」+「电脑没有响应」）。现在 GATT 连上后 12 秒内电脑仍未订阅通知时，手机自动判定为残留连接并重置蓝牙、重新广播；同时清除旧的配对错误提示，电脑重新扫描后即可再连上。
+
+## v0.4.0-beta.1 更新
 
 - **关于-更新支持双通道**：新增「正式版 / 测试版」分段切换，选择会记住（`update_channel`）。当前安装包 versionName 带 `-`（如本测试版 `0.4.0-beta.1`）时默认选中测试版通道，正式版默认正式通道；进入关于页会自动检查一次。
 - **检测规则**：请求 GitHub Releases（`?per_page=30`）；跳过 draft；正式版通道只取 `prerelease=false` 且版本号不带 `-` 的 Release；测试版通道只取 `prerelease=true` 或版本号带 `-` 的 Release。每个 Release 必须包含 `.apk` 附件（优先 `CW2Phone*.apk`，否则第一个 `.apk`），按语义化版本号取最高者（预发布 < 同主版本正式版，`beta.1 < beta.2` 等）。

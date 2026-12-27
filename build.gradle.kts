@@ -10,8 +10,8 @@ android {
         applicationId = "com.kryon.cw2phone"
         minSdk = 31
         targetSdk = 34
-        versionCode = 4
-        versionName = "0.4.0-beta.1"
+        versionCode = 5
+        versionName = "0.4.0-beta.2"
         ndk {
             // 液态玻璃库自带 arm 原生加速库；真机 arm64/armv7 使用
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")

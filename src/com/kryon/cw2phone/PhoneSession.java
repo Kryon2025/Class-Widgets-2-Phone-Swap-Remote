@@ -28,6 +28,8 @@ public final class PhoneSession implements GattServerManager.Listener {
     private static final long STATE_POLL_MS = 30000;
     private static final long REQUEST_TIMEOUT_MS = 10000;
     private static final long PAIR_TIMEOUT_MS = 8000;
+    /** 电脑连上 GATT 却一直不订阅通知（常见于旧电脑端残留连接），超过这个时间就自动重置蓝牙。 */
+    private static final long HANDSHAKE_TIMEOUT_MS = 12000;
 
     private static PhoneSession instance;
 
@@ -85,6 +87,7 @@ public final class PhoneSession implements GattServerManager.Listener {
     /** 用户已填、但通知通道还没就绪时暂存的配对码；通道就绪后自动发送。 */
     private String queuedPairCode = "";
     private final Runnable queuedPairFlush = this::flushQueuedPair;
+    private final Runnable handshakeTimeout = this::onHandshakeTimeout;
 
     // ── 给界面读的状态（主线程） ─────────────────────────────────
     public int gattState = GattServerManager.STATE_IDLE;
@@ -179,6 +182,7 @@ public final class PhoneSession implements GattServerManager.Listener {
         authed = false;
         queuedPairCode = "";
         main.removeCallbacks(queuedPairFlush);
+        main.removeCallbacks(handshakeTimeout);
         failAllPending("蓝牙服务已停止");
         gatt.stop();
         gattState = GattServerManager.STATE_IDLE;
@@ -244,12 +248,30 @@ public final class PhoneSession implements GattServerManager.Listener {
         if (state == GattServerManager.STATE_ERROR) {
             lastError = gattDetail;
         }
+        main.removeCallbacks(handshakeTimeout);
+        if (state == GattServerManager.STATE_CONNECTED) {
+            main.postDelayed(handshakeTimeout, HANDSHAKE_TIMEOUT_MS);
+        }
         notifyLink();
+    }
+
+    /** 电脑连上了 GATT 但一直不订阅通知：多半是上一次电脑端进程异常退出留下的残留连接。
+     *  此时手机不会再广播，电脑也扫不到手机；超时后自动 stop→start，清掉连接并重新广播。 */
+    private void onHandshakeTimeout() {
+        if (!started) return;
+        if (gattState != GattServerManager.STATE_CONNECTED || gatt.isSubscribed()) return;
+        Log.w(TAG, "GATT 已连接但 " + HANDSHAKE_TIMEOUT_MS + "ms 内电脑没有订阅通知，判定为残留连接，重置蓝牙并重新广播");
+        pairError = "";
+        lastError = "";
+        gattDetail = "上一台电脑的连接已失效，正在重新广播…";
+        notifyLink();
+        restartBridge();
     }
 
     @Override
     public void onGattReady() {
         lastError = "";
+        main.removeCallbacks(handshakeTimeout);
         gotWelcome = false;
         helloSent = false;
         main.removeCallbacks(helloFallback);
@@ -265,6 +287,7 @@ public final class PhoneSession implements GattServerManager.Listener {
 
     @Override
     public void onGattDisconnected() {
+        main.removeCallbacks(handshakeTimeout);
         authed = false;
         pairing = false;
         pairPending = false;
