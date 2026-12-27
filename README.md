@@ -80,7 +80,7 @@ v0.2.0 曾用极光 + 点阵给折射提供高频细节；v0.3.0 按需求改回
 
 ## 与电脑端的协议（未改动）
 
-与电脑端配套插件「手表课表 · CW2 Watch」通信，协议版本 `PROTOCOL_VERSION = 1`，与手表端使用同一套协议（本仓库 `src/.../ProtocolCodec.java` 为手机端实现；`tests/protocol_ref.py` 是 Python 对照实现，仅用于测试）：
+与电脑端配套插件「蓝牙换课」（Class Widgets 2 BLE Timetable Swap）通信，协议版本 `PROTOCOL_VERSION = 1`，与手表端使用同一套协议（本仓库 `src/.../ProtocolCodec.java` 为手机端实现；`tests/protocol_ref.py` 是 Python 对照实现，仅用于测试）：
 
 - GATT 服务 UUID `c7a20001-3d8e-4b5a-9f61-2a4e8c1d5b70`，RX 写 / TX notify；手机是 BLE peripheral（GATT server），电脑是 central。
 - 帧 = 4 字节大端长度 + UTF-8 JSON，两端按 MTU-3 分片/重组。
@@ -96,7 +96,7 @@ v0.2.0 曾用极光 + 点阵给折射提供高频细节；v0.3.0 按需求改回
 adb install -r CW2Phone.apk
 ```
 
-1. 电脑：打开蓝牙 + Class Widgets 2，确保「手表课表 · CW2 Watch」插件已启用并在扫描；插件设置里保持「优先连接手机」开启。
+1. 电脑：打开蓝牙 + Class Widgets 2，确保「蓝牙换课」插件已启用并在扫描；插件设置里保持「优先连接手机」开启。
 2. 手机：打开蓝牙，启动「CW2 课表」，允许「附近的设备」与通知权限。
 3. 手机自动广播并等待电脑连接；电脑一连上手机且尚未配对，App 会自动切到「连接」页显示 6 位配对码输入框（首页状态条也会显示「已连接 · 点此输入配对码 →」）。输入电脑插件设置里显示的配对码即可；若通知通道尚未就绪，可以先填码，就绪后会自动发送。
 4. 之后自动同步今日课表；换课、调休、撤销都在手机端操作，电脑端立即生效。
@@ -120,8 +120,8 @@ python tools/build_phone_apk.py --task assembleRelease --gradle "C:/path/to/grad
 2. 提交并推送 `main`（或当前分支），再推送标签：
 
 ```bash
-git tag v0.4.0-beta.1
-git push origin v0.4.0-beta.1
+git tag v0.4.0-beta.2
+git push origin v0.4.0-beta.2
 ```
 
 3. `Release APK` 工作流（`.github/workflows/release.yml`）自动构建并创建 GitHub Release：标签含 `-` → `--prerelease` 测试版；否则 `--latest` 正式版。附件名固定为 `CW2Phone.apk`，手机端「关于 → 检查更新」会按当前通道检测到。
@@ -151,7 +151,7 @@ git push origin v0.4.0-beta.1
 ├─ tests/protocol_interop_phone.py   手机 Java ↔ 电脑 Python 协议互通测试
 ├─ tests/protocol_ref.py             测试用 Python 协议参照实现
 ├─ tests/ProtocolProbe.java          测试用 Java 驱动
-└─ CW2Phone.apk                 当前 Release 产物（v0.3.0）
+└─ CW2Phone.apk                 本地构建的最新 Release 产物（v0.4.0-beta.2；GitHub Releases 由 tag 自动构建发布）
 ```
 
 ## 第三方组件
