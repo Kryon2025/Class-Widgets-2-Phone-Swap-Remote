@@ -202,6 +202,15 @@ public final class PhoneSession implements GattServerManager.Listener {
     /** 当前连上的电脑蓝牙名（可能为空）。 */
     public String getPeerName() { return gatt.getConnectedName(); }
 
+    /** 更新通道偏好；没保存过时：测试版（versionName 带 -）默认测试通道，正式版默认正式通道。 */
+    public String getUpdateChannel(String appVersion) {
+        String c = prefs.getUpdateChannel();
+        if ("stable".equals(c) || "beta".equals(c)) return c;
+        return appVersion != null && appVersion.indexOf('-') >= 0 ? "beta" : "stable";
+    }
+
+    public void setUpdateChannel(String channel) { prefs.setUpdateChannel(channel); }
+
     // ── 状态文本（界面使用） ────────────────────────────────────
 
     public String getStatusText() {

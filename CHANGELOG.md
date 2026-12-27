@@ -1,5 +1,11 @@
 # CW2 课表（CW2Phone）更新日志
 
+## v0.4.0-beta.1 · 2026-12-27（测试版）
+
+- 关于-更新支持「正式版 / 测试版」双通道检测：正式版只看非预发布 Release，测试版只看预发布 Release；只取带 CW2Phone APK 附件的版本，按语义化版本号取最高，支持 prerelease 后缀比较（beta.1 < beta.2，预发布 < 同主版本正式版）。
+- 新增「正式版 / 测试版」分段切换并记住选择（update_channel）；测试版安装包默认选中测试版通道，正式版默认正式通道；进入关于页自动检查一次；切换通道立即重新检查并丢弃旧通道结果。
+- 新增 GitHub Actions 发布工作流 .github/workflows/release.yml：推送 v* 标签自动构建 Release APK 并创建 GitHub Release（标签带 - 为 prerelease 测试版，否则正式版）。首个测试版：v0.4.0-beta.1。
+
 ## v0.3.0 · 2026-12-27
 
 - **配对框修复**：电脑 GATT 一连上手机且尚未配对，自动切到「连接」页并提示输入 6 位配对码；配对框在 STATE_CONNECTED / STATE_SUBSCRIBED 且未配对时都显示。通知通道尚未就绪可以先填码，就绪或收到 pair_required 后自动发送（8 秒超时）；首页状态条显示「已连接 · 点此输入配对码 →」；连接卡片显示电脑蓝牙名。

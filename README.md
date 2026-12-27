@@ -4,9 +4,16 @@
 
 与手表端配套的 Android 手机应用，用蓝牙和电脑上的 Class Widgets 2 沟通。电脑端**不需要另装插件**：手机与手表共用同一个 `com.kryon.cw2watch`（「手表课表 · CW2 Watch」）插件和同一套 BLE 协议。
 
-- 包名：`com.kryon.cw2phone`　应用名：CW2 课表　当前版本：**v0.3.0（3）**
+- 包名：`com.kryon.cw2phone`　应用名：CW2 课表　当前版本：**v0.4.0-beta.1（4）**
 - 安装包：[`CW2Phone.apk`](CW2Phone.apk)（约 5.5 MB，Android 12 / API 31 及以上）
 - 源码：`src/com/kryon/cw2phone/`（Java，平台 View；液态玻璃由开源库渲染，见下）
+
+## v0.4.0-beta.1（最新测试版）更新
+
+- **关于-更新支持双通道**：新增「正式版 / 测试版」分段切换，选择会记住（`update_channel`）。当前安装包 versionName 带 `-`（如本测试版 `0.4.0-beta.1`）时默认选中测试版通道，正式版默认正式通道；进入关于页会自动检查一次。
+- **检测规则**：请求 GitHub Releases（`?per_page=30`）；跳过 draft；正式版通道只取 `prerelease=false` 且版本号不带 `-` 的 Release；测试版通道只取 `prerelease=true` 或版本号带 `-` 的 Release。每个 Release 必须包含 `.apk` 附件（优先 `CW2Phone*.apk`，否则第一个 `.apk`），按语义化版本号取最高者（预发布 < 同主版本正式版，`beta.1 < beta.2` 等）。
+- **显示**：有更新显示「发现新测试版/正式版 vX」+「下载测试版/正式版 vX」；无更新显示「当前已是最新测试版/正式版」；该通道还没有带 APK 的 Release 时显示「暂无已发布的测试版/正式版 APK」；网络/限流/仓库错误分别提示。切换通道会立即重新检查并丢弃旧通道的过期结果。
+- **发布流程**：新增 GitHub Actions 工作流 `.github/workflows/release.yml`。推送 `v*` 标签后自动在 Ubuntu runner 上安装 JDK 17 / Gradle 8.13 / Android SDK 36 构建 Release APK，并用 `gh release create` 发布：标签含 `-`（例如 `v0.4.0-beta.1`）自动标记 `--prerelease`（测试版），否则发布为正式版 `--latest`；附件为 `CW2Phone.apk`。已发布的首个测试版：`v0.4.0-beta.1`。
 
 ## v0.3.0 更新
 
@@ -60,9 +67,9 @@ v0.2.0 曾用极光 + 点阵给折射提供高频细节；v0.3.0 按需求改回
   - 应用图标、名称、版本号（取自 `PackageManager`，不写死）。
   - **检查更新**：后台线程请求 GitHub Releases API
     `GET https://api.github.com/repos/Kryon2025/Class-Widgets-2-Phone-Swap-Remote/releases?per_page=10`
-    解析 `tag_name` 与 `assets[]`（优先选文件名包含 `CW2Phone` 的 `.apk`），用版本号逐段比较；有新版显示「发现新版本 vX.Y.Z」+「下载更新」按钮（浏览器打开资产 URL 或发布页）；无新版显示当前已是最新；404/403/网络异常分别提示。
-    - 仓库已发布在 GitHub。发布一个带 `CW2Phone.apk` 附件的 Release 后，「检查更新」即可提示新版本并给出下载按钮；还没有 Release 时会显示「项目还没有发布任何版本（当前开发版 …）」。
-  - **更新日志**：v0.3.0、v0.2.0、v0.1.0 的中文更新条目（见 `CHANGELOG.md`）。
+    解析 `tag_name` 与 `assets[]`：按「正式版 / 测试版」通道过滤（`prerelease` / 版本号是否带 `-`），只取带 `.apk` 附件的 Release，语义化版本比较取最高；有新版显示「发现新…」+ 下载按钮；无更新显示当前已是最新；该通道暂无 APK / 403 限流 / 404 仓库 / 网络异常分别提示。
+    - 已发布测试版 Release（附件 `CW2Phone.apk`）。以后推 `v*` 标签即可由 Actions 自动发版；正式版通道在还没有正式 Release 时会显示「暂无已发布的正式版 APK」。
+  - **更新日志**：v0.4.0-beta.1、v0.3.0、v0.2.0、v0.1.0 的中文更新条目（见 `CHANGELOG.md`）。
   - **开源致谢**：Liquid Glass for Android / QWEA0 / MIT License 版权声明；「查看许可证」弹窗读取 `res/raw/liquid_glass_license.txt` 全文；「打开项目」跳转作者仓库。
   - **关于项目**：包名、版本、作者、协议说明、项目主页按钮（指向本手机仓库 GitHub 主页）。
   - 注：应用要联网检查更新，已在清单声明 `INTERNET` 权限；检查只走 HTTPS GET，不上传任何数据。
@@ -103,6 +110,18 @@ python tools/build_phone_apk.py --task assembleRelease --gradle "C:/path/to/grad
 - 覆盖升级：沿用同一份 `tools/debug.keystore`（CN=CW2Phone, O=Kryon；SHA-256 `86:96:1D:59:0C:CB:54:C7:A5:E7:73:4C:1A:9A:9B:FE:9D:66:46:E6:E1:5F:46:A7:24:D7:BD:69:6A:6A:A3:69`），可覆盖安装旧版。
 - 协议互通测试（不依赖 Gradle）：`python tests/protocol_interop_phone.py`。
 
+### 发布新版本（GitHub Actions）
+
+1. 修改 `build.gradle.kts` 的 `versionCode` / `versionName`（测试版用 `0.5.0-beta.1` 这类带 `-` 的写法）。
+2. 提交并推送 `main`（或当前分支），再推送标签：
+
+```bash
+git tag v0.4.0-beta.1
+git push origin v0.4.0-beta.1
+```
+
+3. `Release APK` 工作流（`.github/workflows/release.yml`）自动构建并创建 GitHub Release：标签含 `-` → `--prerelease` 测试版；否则 `--latest` 正式版。附件名固定为 `CW2Phone.apk`，手机端「关于 → 检查更新」会按当前通道检测到。
+
 ## 目录
 
 ```text
@@ -110,6 +129,7 @@ python tools/build_phone_apk.py --task assembleRelease --gradle "C:/path/to/grad
 ├─ AndroidManifest.xml
 ├─ build.gradle.kts / settings.gradle.kts / gradle.properties
 ├─ CHANGELOG.md
+├─ .github/workflows/release.yml   tag 触发构建并发布 Release
 ├─ res/
 │  ├─ drawable/ic_tab_*.xml（5 个底栏矢量图标）、ic_refresh.xml、ic_phone.xml、ic_launcher.png（CW2 官方 logo）
 │  └─ raw/liquid_glass_license.txt（开源库 MIT 许可证全文）

@@ -22,6 +22,7 @@ public final class PhonePrefs {
     private static final String KEY_STATE = "last_state_json";
     private static final String KEY_SYNC = "last_sync_ms";
     private static final String KEY_HOST = "host_name";
+    private static final String KEY_UPDATE_CHANNEL = "update_channel"; // stable / beta
 
     private final SharedPreferences sp;
     private final Context context;
@@ -104,4 +105,10 @@ public final class PhonePrefs {
     public void setLastSyncAt(long ms) { edit().putLong(KEY_SYNC, ms).apply(); }
     public String getHostName() { return sp.getString(KEY_HOST, ""); }
     public void setHostName(String name) { edit().putString(KEY_HOST, name == null ? "" : name).apply(); }
+
+    /** 更新通道：stable（正式版）/ beta（测试版）；空串表示用户还没选过。 */
+    public String getUpdateChannel() { return sp.getString(KEY_UPDATE_CHANNEL, ""); }
+    public void setUpdateChannel(String channel) {
+        edit().putString(KEY_UPDATE_CHANNEL, channel == null ? "" : channel).apply();
+    }
 }

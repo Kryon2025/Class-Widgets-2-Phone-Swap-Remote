@@ -61,7 +61,7 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
     private static final int REQ_PERMISSIONS = 1001;
     private static final String UPDATE_REPO = "Kryon2025/Class-Widgets-2-Phone-Swap-Remote";
     private static final String PROJECT_URL = "https://github.com/Kryon2025/Class-Widgets-2-Phone-Swap-Remote";
-    private static final String UPDATE_API = "https://api.github.com/repos/Kryon2025/Class-Widgets-2-Phone-Swap-Remote/releases?per_page=10";
+    private static final String UPDATE_API = "https://api.github.com/repos/Kryon2025/Class-Widgets-2-Phone-Swap-Remote/releases?per_page=30";
 
     private PhoneSession session;
     private FrameLayout root;
@@ -86,14 +86,15 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
     private String homeMessage = "";
     private String connectMessage = "";
     private String pairText = "";
-    private String appVersion = "0.3.0";
-    private int versionCode = 3;
+    private String appVersion = "0.4.0-beta.1";
+    private int versionCode = 4;
 
     // 关于-更新
     private String updateState = "idle";
     private String updateMessage = "";
     private String latestVersion = "";
     private String latestUrl = "";
+    private String updateChannel = "stable";  // stable=正式版 / beta=测试版（onCreate 按安装版本默认）
     private boolean wasNeedingPair = false;
 
     // ── 生命周期 ───────────────────────────────────────────────
@@ -108,6 +109,7 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
             if (pi.versionName != null) appVersion = pi.versionName;
             versionCode = pi.versionCode;
         } catch (Exception ignored) { }
+        updateChannel = session.getUpdateChannel(appVersion);
         buildRoot();
         session.register(this);
         ensurePermissionsAndService();
@@ -248,6 +250,7 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
         }
         if (tabBar != null) tabBar.setSelectedIndex(target);
         render(true);
+        if (target == PAGE_ABOUT && "idle".equals(updateState)) checkForUpdates();
     }
 
     private void pruneSelections() {
@@ -1157,34 +1160,61 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
         ucard.setPadding(dp(18), dp(16), dp(18), dp(16));
         ucard.setBackground(Ui.shapeStroke(this, Ui.CARD_SOLID, 22f, Ui.HAIRLINE, 1f));
         ucard.addView(Ui.label(this, "当前版本 v" + appVersion, 16f, Ui.TEXT, true));
+
+        final boolean betaChannel = "beta".equals(updateChannel);
+        LinearLayout seg = Ui.horizontal(this);
+        seg.setPadding(dp(4), dp(4), dp(4), dp(4));
+        seg.setBackground(Ui.shape(this, Ui.CARD_SOFT, 24f));
+        String[] chKeys = {"stable", "beta"};
+        String[] chTitles = {"正式版", "测试版"};
+        for (int i = 0; i < 2; i++) {
+            final String ch = chKeys[i];
+            boolean sel = ch.equals(updateChannel);
+            TextView t = Ui.label(this, chTitles[i], 13.5f, sel ? Ui.ON_ACCENT : Ui.TEXT, sel);
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(0, dp(9), 0, dp(9));
+            t.setBackground(sel ? Ui.shape(this, Ui.ACCENT, 20f) : Ui.shape(this, 0, 20f));
+            t.setOnClickListener(v -> selectUpdateChannel(ch));
+            seg.addView(t, Ui.lpWeight(1f, ViewGroup.LayoutParams.WRAP_CONTENT, 0));
+        }
+        ucard.addView(seg, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, dp(10)));
+
+        String channelName = betaChannel ? "测试版" : "正式版";
         int ucolor = Ui.MUTED;
-        String utext = "点击「检查更新」获取最新版本";
+        String utext = "点击「检查更新」获取最新" + channelName;
         boolean bold = false;
-        if ("checking".equals(updateState)) { ucolor = Ui.ACCENT; utext = "正在检查更新…"; }
+        if ("checking".equals(updateState)) { ucolor = Ui.ACCENT; utext = "正在检查" + channelName + "更新…"; }
         else if ("latest".equals(updateState)) { ucolor = Ui.ACCENT; utext = updateMessage; bold = true; }
         else if ("available".equals(updateState)) { ucolor = Ui.WARN; utext = updateMessage; bold = true; }
+        else if ("none".equals(updateState)) { ucolor = Ui.MUTED; utext = updateMessage; }
         else if ("error".equals(updateState)) { ucolor = Ui.DANGER; utext = updateMessage; bold = true; }
         TextView ustatus = Ui.label(this, utext, 13.5f, ucolor, bold);
         ustatus.setLineSpacing(0, 1.2f);
         ucard.addView(ustatus, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, dp(8)));
-        ucard.addView(Ui.label(this, "更新源：GitHub Releases · " + UPDATE_REPO, 11.5f, Ui.DIM, false), Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, dp(6)));
+        ucard.addView(Ui.label(this, "更新源：GitHub Releases · " + UPDATE_REPO + " · 通道：" + channelName + (betaChannel ? "（预发布）" : "（正式）"), 11.5f, Ui.DIM, false), Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, dp(6)));
         add(ucard, 10);
 
         boolean busy = "checking".equals(updateState);
-        TextView check = actionButton(busy ? "正在检查更新…" : "检查更新", !busy, this::checkForUpdates);
+        TextView check = actionButton(busy ? "正在检查更新…" : "检查" + channelName + "更新", !busy, this::checkForUpdates);
         add(check, 12);
         if ("available".equals(updateState) && !latestUrl.isEmpty()) {
-            add(buttonPrimary("下载更新 v" + latestVersion, () -> openExternal(latestUrl)), 12);
+            add(buttonPrimary("下载" + channelName + " v" + latestVersion, () -> openExternal(latestUrl)), 12);
             add(buttonOutline("打开发布页", Ui.ACCENT, () -> openExternal(PROJECT_URL + "/releases")), 10);
-        } else if ("error".equals(updateState)) {
+        } else if ("error".equals(updateState) || "none".equals(updateState)) {
             add(buttonOutline("打开发布页", Ui.MUTED, () -> openExternal(PROJECT_URL + "/releases")), 10);
         }
+        addText("检测规则：正式版通道只看非预发布 Release；测试版通道只看预发布（prerelease，或版本号带 -beta/-rc 等后缀）Release；只取带 CW2Phone APK 附件的版本并按语义化版本号取最高者。当前安装为测试版时默认测试通道，选择会被记住。", 11.5f, Ui.DIM, false, 8);
 
         addSectionTitle("更新日志");
         LinearLayout cl = Ui.vertical(this);
         cl.setPadding(dp(18), dp(16), dp(18), dp(16));
         cl.setBackground(Ui.shape(this, Ui.CARD_SOLID, 22f));
-        addChangelogItem(cl, "v" + appVersion, "当前版本 · 2026-12-27", new String[]{
+        addChangelogItem(cl, "v" + appVersion, "当前测试版 · 2026-12-27", new String[]{
+                "关于-更新支持正式版 / 测试版两个通道：分别检测非预发布 Release 与预发布 Release，只取带 CW2Phone APK 附件的版本，并按语义化版本号取最高者",
+                "新增「正式版 / 测试版」切换并记住选择；测试版安装包默认选中测试版通道；进入关于页会自动检查一次",
+                "发布流程改为 GitHub Actions：推送 v* 标签自动构建并创建 Release（标签带 - 的标记为预发布测试版）"
+        });
+        addChangelogItem(cl, "v0.3.0", "2026-12-27", new String[]{
                 "连接电脑后自动切到「连接」页并显示配对码输入框；电脑已连上但通知未就绪时也可以先填码，就绪后自动发送",
                 "界面背景改为纯色；应用图标换成 CW2 官方图标；右下角加入手机图案的液态玻璃圆钮（点击进入连接页）",
                 "电脑端插件新增「优先连接手机」开关（默认开启），不再只连着仍在广播的手表"
@@ -1272,12 +1302,26 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
         dialog().setTitle("Liquid Glass for Android · MIT License").setView(sv).setPositiveButton("关闭", null).show();
     }
 
+    private void selectUpdateChannel(String channel) {
+        if (channel == null || channel.equals(updateChannel)) return;
+        updateChannel = channel;
+        session.setUpdateChannel(channel);
+        updateState = "idle";
+        updateMessage = "";
+        latestVersion = "";
+        latestUrl = "";
+        checkForUpdates();
+    }
+
     private void checkForUpdates() {
         if ("checking".equals(updateState)) return;
         updateState = "checking";
         updateMessage = "";
         if (page == PAGE_ABOUT) render(false);
         final String current = appVersion;
+        final String channel = updateChannel;
+        final boolean wantBeta = "beta".equals(channel);
+        final String channelName = wantBeta ? "测试版" : "正式版";
         new Thread(() -> {
             String state; String msg; String ver = ""; String url = "";
             try {
@@ -1289,45 +1333,50 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
                 c.setRequestProperty("User-Agent", "CW2Phone/" + current);
                 int code = c.getResponseCode();
                 if (code == 404) {
-                    state = "error"; msg = "尚未找到发布仓库（" + UPDATE_REPO + " 可能还没发布到 GitHub）";
+                    state = "error"; msg = "尚未找到发布仓库（" + UPDATE_REPO + "）";
                 } else if (code == 403) {
                     state = "error"; msg = "GitHub API 暂时限流，请稍后再试";
                 } else if (code >= 200 && code < 300) {
                     StringBuilder sb = new StringBuilder();
                     try (InputStream in = c.getInputStream(); BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
                         String line;
-                        while ((line = br.readLine()) != null) sb.append(line).append('\n');
+                        while ((line = br.readLine()) != null) sb.append(line).append(' ');
                     }
                     JSONArray arr = new JSONArray(sb.toString());
-                    JSONObject rel = null;
-                    JSONObject apkAsset = null;
+                    JSONObject bestRel = null;
+                    JSONObject bestAsset = null;
+                    String bestVer = "";
                     for (int i = 0; i < arr.length(); i++) {
-                        JSONObject r = arr.optJSONObject(i);
-                        if (r == null || r.optBoolean("draft", false)) continue;
-                        if (rel == null) rel = r;
-                        JSONArray assets = r.optJSONArray("assets");
-                        if (assets != null) {
-                            for (int j = 0; j < assets.length(); j++) {
-                                JSONObject a = assets.optJSONObject(j);
-                                if (a == null) continue;
-                                String nm = a.optString("name", "").toLowerCase(java.util.Locale.ROOT);
-                                if (nm.contains("cw2phone") && nm.endsWith(".apk")) { rel = r; apkAsset = a; break; }
-                            }
-                        }
-                        if (apkAsset != null) break;
-                    }
-                    if (rel == null) {
-                        state = "latest"; msg = "项目还没有发布任何版本（当前开发版 v" + current + "）";
-                    } else {
+                        JSONObject rel = arr.optJSONObject(i);
+                        if (rel == null || rel.optBoolean("draft", false)) continue;
                         String tag = rel.optString("tag_name", "");
-                        ver = (!tag.isEmpty() && (tag.charAt(0) == 'v' || tag.charAt(0) == 'V')) ? tag.substring(1) : tag;
-                        if (ver.isEmpty()) ver = "?";
-                        if (tagsNewer(ver, current)) {
+                        String v0 = normalizeVersion(tag);
+                        if (v0.isEmpty()) continue;
+                        boolean isPre = rel.optBoolean("prerelease", false) || v0.indexOf('-') >= 0;
+                        if (isPre != wantBeta) continue;
+                        JSONObject asset = findApkAsset(rel);
+                        if (asset == null) continue;
+                        if (bestRel == null || compareVersions(v0, bestVer) > 0) {
+                            bestRel = rel;
+                            bestAsset = asset;
+                            bestVer = v0;
+                        }
+                    }
+                    if (bestRel == null) {
+                        state = "none";
+                        msg = wantBeta ? "暂无已发布的测试版 APK（预发布 Release）" : "暂无已发布的正式版 APK（正式 Release）";
+                    } else {
+                        ver = bestVer;
+                        url = bestAsset.optString("browser_download_url", "");
+                        if (compareVersions(ver, current) > 0) {
                             state = "available";
-                            msg = "发现新版本 v" + ver + "，点击下方按钮下载安装包";
-                            url = apkAsset != null ? apkAsset.optString("browser_download_url", "") : rel.optString("html_url", "");
+                            msg = "发现新" + channelName + " v" + ver + "，点击下方按钮下载安装包";
                         } else {
-                            state = "latest"; msg = "当前已是最新版本 v" + current;
+                            state = "latest";
+                            boolean currentStable = current.indexOf('-') < 0;
+                            if (wantBeta) msg = "当前已是最新测试版 v" + current + "（最新测试版 v" + ver + "）";
+                            else if (!currentStable && compareVersions(current, ver) > 0) msg = "当前已是比正式版更新的测试版 v" + current + "（最新正式版 v" + ver + "）";
+                            else msg = "当前已是最新正式版 v" + current;
                         }
                     }
                 } else {
@@ -1339,6 +1388,7 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
             }
             final String fState = state, fMsg = msg, fVer = ver, fUrl = url;
             runOnUiThread(() -> {
+                if (!channel.equals(updateChannel)) return; // 用户已切换通道，丢弃旧请求结果
                 updateState = fState;
                 updateMessage = fMsg;
                 latestVersion = fVer;
@@ -1348,17 +1398,72 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
         }, "cw2-update-check").start();
     }
 
-    private static boolean tagsNewer(String remote, String local) {
-        try {
-            String[] a = remote.replaceAll("[^0-9.]", "").split("\\.");
-            String[] b = local.replaceAll("[^0-9.]", "").split("\\.");
-            int n = Math.max(a.length, b.length);
-            for (int i = 0; i < n; i++) {
-                int x = i < a.length && !a[i].isEmpty() ? Integer.parseInt(a[i]) : 0;
-                int y = i < b.length && !b[i].isEmpty() ? Integer.parseInt(b[i]) : 0;
-                if (x != y) return x > y;
+    private static JSONObject findApkAsset(JSONObject rel) {
+        JSONArray assets = rel.optJSONArray("assets");
+        if (assets == null) return null;
+        JSONObject fallback = null;
+        for (int i = 0; i < assets.length(); i++) {
+            JSONObject a = assets.optJSONObject(i);
+            if (a == null) continue;
+            String nm = a.optString("name", "").toLowerCase(java.util.Locale.ROOT);
+            if (!nm.endsWith(".apk")) continue;
+            if (nm.contains("cw2phone")) return a;
+            if (fallback == null) fallback = a;
+        }
+        return fallback;
+    }
+
+    private static String normalizeVersion(String tag) {
+        String v = tag == null ? "" : tag.trim();
+        if (v.startsWith("v") || v.startsWith("V")) v = v.substring(1);
+        return v;
+    }
+
+    /** 语义化版本比较：主版本逐段数值比较；同主版本时预发布 < 正式版；预发布标识按 semver 规则比较。 */
+    private static int compareVersions(String va, String vb) {
+        String a = normalizeVersion(va), b = normalizeVersion(vb);
+        String am = a, ap = "", bm = b, bp = "";
+        int ai = a.indexOf('-');
+        if (ai >= 0) { am = a.substring(0, ai); ap = a.substring(ai + 1); }
+        int bi = b.indexOf('-');
+        if (bi >= 0) { bm = b.substring(0, bi); bp = b.substring(bi + 1); }
+        int[] na = numericParts(am), nb = numericParts(bm);
+        int n = Math.max(na.length, nb.length);
+        for (int i = 0; i < n; i++) {
+            int x = i < na.length ? na[i] : 0, y = i < nb.length ? nb[i] : 0;
+            if (x != y) return x > y ? 1 : -1;
+        }
+        boolean aRelease = ap.isEmpty(), bRelease = bp.isEmpty();
+        if (aRelease && bRelease) return 0;
+        if (aRelease) return 1;
+        if (bRelease) return -1;
+        String[] pa = ap.split("[.-]"), pb = bp.split("[.-]");
+        int pn = Math.max(pa.length, pb.length);
+        for (int i = 0; i < pn; i++) {
+            if (i >= pa.length) return -1;
+            if (i >= pb.length) return 1;
+            String x = pa[i], y = pb[i];
+            boolean xn = x.matches("[0-9]+"), yn = y.matches("[0-9]+");
+            if (xn && yn) {
+                long lx = Long.parseLong(x), ly = Long.parseLong(y);
+                if (lx != ly) return lx > ly ? 1 : -1;
+            } else if (xn != yn) {
+                return xn ? -1 : 1;
+            } else {
+                int c = x.compareToIgnoreCase(y);
+                if (c != 0) return c > 0 ? 1 : -1;
             }
-        } catch (Exception ignored) { }
-        return false;
+        }
+        return 0;
+    }
+
+    private static int[] numericParts(String main) {
+        String[] seg = main.replace('.', ':').split(":");
+        int[] out = new int[seg.length];
+        for (int i = 0; i < seg.length; i++) {
+            String d = seg[i].replaceAll("[^0-9]", "");
+            try { out[i] = d.isEmpty() ? 0 : Integer.parseInt(d); } catch (Exception e) { out[i] = 0; }
+        }
+        return out;
     }
 }
