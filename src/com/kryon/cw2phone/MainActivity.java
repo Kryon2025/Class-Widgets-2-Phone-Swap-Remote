@@ -3,8 +3,11 @@ package com.kryon.cw2phone;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.provider.Settings;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
@@ -40,6 +43,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
@@ -97,6 +101,19 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
     private String updateChannel = "stable";  // stable=正式版 / beta=测试版（onCreate 按安装版本默认）
     private boolean wasNeedingPair = false;
 
+    // 应用内更新下载（镜像优先）
+    private UpdateDownloader updateDownloader;
+    private String dlState = "idle";   // idle | downloading | done | error
+    private String dlVersion = "";
+    private String dlPath = "";
+    private String dlSource = "";
+    private String dlMessage = "";
+    private int dlProgress = 0;
+    private long dlReceived = 0;
+    private long dlTotal = 0;
+    private ProgressBar dlProgressBar;
+    private TextView dlProgressText;
+
     // ── 生命周期 ───────────────────────────────────────────────
 
     @Override
@@ -110,6 +127,7 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
             versionCode = pi.versionCode;
         } catch (Exception ignored) { }
         updateChannel = session.getUpdateChannel(appVersion);
+        updateDownloader = new UpdateDownloader(this);
         buildRoot();
         session.register(this);
         ensurePermissionsAndService();
@@ -128,6 +146,12 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
     protected void onPause() {
         super.onPause();
         session.unregister(this);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (updateDownloader != null) updateDownloader.cancel();
+        super.onDestroy();
     }
 
     @Override
@@ -1134,6 +1158,8 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
     // ── 关于与更新 ─────────────────────────────────────────────
 
     private void buildAbout() {
+        dlProgressBar = null;
+        dlProgressText = null;
         addHeader("ABOUT", "关于", "CW2 课表 · 版本 v" + appVersion);
 
         LinearLayout hero = Ui.horizontal(this);
@@ -1192,17 +1218,57 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
         ustatus.setLineSpacing(0, 1.2f);
         ucard.addView(ustatus, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, dp(8)));
         ucard.addView(Ui.label(this, "更新源：GitHub Releases · " + UPDATE_REPO + " · 通道：" + channelName + (betaChannel ? "（预发布）" : "（正式）"), 11.5f, Ui.DIM, false), Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, dp(6)));
+
+        // 应用内下载进度（进度回调只更新这两个控件，不整页重建）
+        boolean downloading = "downloading".equals(dlState);
+        boolean downloaded = "done".equals(dlState) && latestVersion.equals(dlVersion) && !dlPath.isEmpty();
+        if (downloading) {
+            ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            pb.setMax(100);
+            pb.setProgress(dlProgress);
+            pb.setIndeterminate(dlProgress < 0 || dlTotal <= 0);
+            if (Build.VERSION.SDK_INT >= 21) {
+                pb.setProgressTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
+                pb.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x33FFFFFF));
+            }
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(6));
+            plp.topMargin = dp(12);
+            ucard.addView(pb, plp);
+            dlProgressBar = pb;
+            TextView dlt = Ui.label(this, downloadStatusLine(), 12.5f, Ui.ACCENT, false);
+            dlt.setLineSpacing(0, 1.2f);
+            ucard.addView(dlt, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, dp(8)));
+            dlProgressText = dlt;
+        } else if (downloaded) {
+            TextView okTv = Ui.label(this, "已下载 v" + dlVersion + "（" + formatBytes(new File(dlPath).length()) + "），APK 校验通过，可安装更新", 12.5f, Ui.ACCENT, true);
+            okTv.setLineSpacing(0, 1.2f);
+            ucard.addView(okTv, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, dp(8)));
+        } else if ("error".equals(dlState) && !dlMessage.isEmpty()) {
+            TextView errTv = Ui.label(this, dlMessage, 12.5f, Ui.DANGER, true);
+            errTv.setLineSpacing(0, 1.2f);
+            ucard.addView(errTv, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, dp(8)));
+        }
         add(ucard, 10);
 
-        boolean busy = "checking".equals(updateState);
-        TextView check = actionButton(busy ? "正在检查更新…" : "检查" + channelName + "更新", !busy, this::checkForUpdates);
+        boolean busy = "checking".equals(updateState) || downloading;
+        String checkText = downloading ? "正在下载更新…" : ("checking".equals(updateState) ? "正在检查更新…" : "检查" + channelName + "更新");
+        TextView check = actionButton(checkText, !busy, this::checkForUpdates);
         add(check, 12);
         if ("available".equals(updateState) && !latestUrl.isEmpty()) {
-            add(buttonPrimary("下载" + channelName + " v" + latestVersion, () -> openExternal(latestUrl)), 12);
+            if (downloading) {
+                add(actionButton("正在从" + (dlSource.isEmpty() ? "更新源" : dlSource) + "下载 v" + latestVersion + "…", false, () -> { }), 12);
+            } else if (downloaded) {
+                add(buttonPrimary("安装已下载的 v" + dlVersion, this::installDownloadedUpdate), 12);
+                add(buttonOutline("重新下载（中国镜像）", Ui.ACCENT, () -> startUpdateDownload(true)), 10);
+            } else {
+                add(buttonPrimary("下载更新 v" + latestVersion + "（中国镜像）", () -> startUpdateDownload(true)), 12);
+                add(buttonOutline("GitHub 直连下载", Ui.ACCENT, () -> startDownloadDirect()), 10);
+            }
             add(buttonOutline("打开发布页", Ui.ACCENT, () -> openExternal(PROJECT_URL + "/releases")), 10);
         } else if ("error".equals(updateState) || "none".equals(updateState)) {
             add(buttonOutline("打开发布页", Ui.MUTED, () -> openExternal(PROJECT_URL + "/releases")), 10);
         }
+        addText("应用内下载：优先走中国镜像站（gh-proxy.com → ghproxy.net），失败自动回退下一个镜像或 GitHub 直连；下载到应用私有目录后校验 APK 包名并调起系统安装器，无需浏览器。GitHub 直连下载则只走 GitHub 官方地址。", 11.5f, Ui.DIM, false, 8);
         addText("检测规则：正式版通道只看非预发布 Release；测试版通道只看预发布（prerelease，或版本号带 -beta/-rc 等后缀）Release；只取带 CW2Phone APK 附件的版本并按语义化版本号取最高者。当前安装为测试版时默认测试通道，选择会被记住。", 11.5f, Ui.DIM, false, 8);
 
         addSectionTitle("更新日志");
@@ -1210,6 +1276,11 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
         cl.setPadding(dp(18), dp(16), dp(18), dp(16));
         cl.setBackground(Ui.shape(this, Ui.CARD_SOLID, 22f));
         addChangelogItem(cl, "v" + appVersion, "当前测试版 · 2026-12-27", new String[]{
+                "应用内下载更新：发现新版本后可直接在「关于」页下载 APK，无需跳转浏览器；下载完成自动校验包名并调起系统安装器",
+                "支持中国镜像站下载：gh-proxy.com → ghproxy.net → GitHub 直连 依次自动回退，每个源失败都会换下一个；也可手动选择「GitHub 直连下载」",
+                "下载过程显示当前下载源、进度百分比与已接收大小；下载的安装包保存在应用私有目录，卸载应用时一并清理"
+        });
+        addChangelogItem(cl, "v0.4.0-beta.1", "2026-12-27", new String[]{
                 "关于-更新支持正式版 / 测试版两个通道：分别检测非预发布 Release 与预发布 Release，只取带 CW2Phone APK 附件的版本，并按语义化版本号取最高者",
                 "新增「正式版 / 测试版」切换并记住选择；测试版安装包默认选中测试版通道；进入关于页会自动检查一次",
                 "发布流程改为 GitHub Actions：推送 v* 标签自动构建并创建 Release（标签带 - 的标记为预发布测试版）"
@@ -1255,7 +1326,7 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
         addSectionTitle("关于项目");
         add(infoCard("CW2 课表 · 手机端", "包名 com.kryon.cw2phone · 版本 v" + appVersion + "\n作者 Kryon\n与 CW2 手表课表插件（com.kryon.cw2watch）共用同一套 BLE 协议；设备 ID 前缀 p-（手表是 w-），可在电脑插件里单独绑定。"), 10);
         add(buttonOutline("打开项目主页（GitHub）", Ui.ACCENT, () -> openExternal(PROJECT_URL)), 12);
-        addText("更新检测通过 GitHub Releases 公共接口进行，不会上传任何个人数据。发布 Release（附件包含 CW2Phone*.apk）后，这里会提示新版本并给出下载按钮。", 12f, Ui.DIM, false, 18);
+        addText("更新检测通过 GitHub Releases 公共接口进行，不会上传任何个人数据。发布 Release（附件包含 CW2Phone*.apk）后，这里会提示新版本；点击下载后应用会从中国镜像站（自动回退 GitHub 直连）把安装包下载到应用私有目录并在应用内校验，然后调起系统安装器。", 12f, Ui.DIM, false, 18);
     }
 
     private void addChangelogItem(LinearLayout parent, String version, String date, String[] items) {
@@ -1280,6 +1351,132 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
             startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)));
         } catch (Exception e) {
             toast("没有可用的浏览器：" + e.getClass().getSimpleName());
+        }
+    }
+
+    // ── 应用内下载更新（镜像优先） ─────────────────────────────
+
+    private void resetUpdateDownload() {
+        if (updateDownloader != null) updateDownloader.cancel();
+        dlState = "idle";
+        dlVersion = "";
+        dlPath = "";
+        dlSource = "";
+        dlMessage = "";
+        dlProgress = 0;
+        dlReceived = 0;
+        dlTotal = 0;
+        dlProgressBar = null;
+        dlProgressText = null;
+    }
+
+    private void startDownloadDirect() {
+        startUpdateDownload(false);
+    }
+
+    private void startUpdateDownload(boolean useMirror) {
+        if (!"available".equals(updateState) || latestUrl.isEmpty() || latestVersion.isEmpty()) return;
+        if ("downloading".equals(dlState)) return;
+        final String ver = latestVersion;
+        final String directUrl = latestUrl;
+        if (updateDownloader == null) updateDownloader = new UpdateDownloader(this);
+        dlState = "downloading";
+        dlVersion = ver;
+        dlPath = "";
+        dlMessage = "";
+        dlSource = useMirror ? "中国镜像" : "GitHub 直连";
+        dlProgress = 0;
+        dlReceived = 0;
+        dlTotal = 0;
+        dlProgressBar = null;
+        dlProgressText = null;
+        if (page == PAGE_ABOUT) render(false);
+        updateDownloader.start(directUrl, ver, useMirror, new UpdateDownloader.Listener() {
+            @Override
+            public void onDownloadProgress(int progress, long received, long total, String sourceLabel) {
+                if (!ver.equals(dlVersion) || !"downloading".equals(dlState)) return;
+                dlProgress = progress;
+                dlReceived = received;
+                dlTotal = total;
+                if (sourceLabel != null && !sourceLabel.isEmpty()) dlSource = sourceLabel;
+                applyDownloadProgressUi();
+            }
+
+            @Override
+            public void onDownloadFinished(boolean ok, String path, String finishedVersion, String message) {
+                if (!ver.equals(dlVersion)) return;
+                if (ok) {
+                    dlState = "done";
+                    dlPath = path;
+                    dlMessage = "";
+                    dlProgress = 100;
+                    toast("v" + finishedVersion + " 下载完成，已校验安装包");
+                } else {
+                    dlState = "error";
+                    dlPath = "";
+                    dlMessage = message == null || message.isEmpty() ? "下载失败，请重试或改用 GitHub 直连" : message;
+                }
+                dlProgressBar = null;
+                dlProgressText = null;
+                if (page == PAGE_ABOUT) render(false);
+            }
+        });
+    }
+
+    /** 只刷新进度条与进度文字，不重建整个页面。 */
+    private void applyDownloadProgressUi() {
+        if (dlProgressBar == null || dlProgressText == null) return;
+        if (dlProgress >= 0) {
+            dlProgressBar.setIndeterminate(false);
+            dlProgressBar.setProgress(dlProgress);
+        }
+        dlProgressText.setText(downloadStatusLine());
+    }
+
+    private String downloadStatusLine() {
+        String src = dlSource.isEmpty() ? "更新源" : dlSource;
+        if (dlTotal > 0) {
+            String pct = dlProgress >= 0 ? dlProgress + "%" : "";
+            return "正在从 " + src + " 下载 v" + dlVersion + "… " + pct + "（" + formatBytes(dlReceived) + " / " + formatBytes(dlTotal) + "）";
+        }
+        return "正在从 " + src + " 下载 v" + dlVersion + "… 已接收 " + formatBytes(dlReceived);
+    }
+
+    private static String formatBytes(long bytes) {
+        if (bytes <= 0) return "0 KB";
+        if (bytes < 1024L * 1024L) return Math.max(1L, Math.round(bytes / 1024.0)) + " KB";
+        return String.format(java.util.Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024.0));
+    }
+
+    private void installDownloadedUpdate() {
+        if (dlPath.isEmpty() || !new File(dlPath).isFile()) {
+            dlState = "error";
+            dlMessage = "已下载的安装包不存在，请重新下载";
+            if (page == PAGE_ABOUT) render(false);
+            return;
+        }
+        File apk = new File(dlPath);
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            toast("请允许本应用「安装未知应用」，返回后再点「安装已下载的更新」");
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+            } catch (Exception e) {
+                toast("无法打开安装权限设置：" + e.getClass().getSimpleName());
+            }
+            return;
+        }
+        try {
+            Uri uri = androidx.core.content.FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", apk);
+            Intent it = new Intent(Intent.ACTION_VIEW);
+            it.setDataAndType(uri, "application/vnd.android.package-archive");
+            it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            it.setClipData(ClipData.newRawUri("apk", uri));
+            startActivity(it);
+            toast("正在调起系统安装器…");
+        } catch (Exception e) {
+            dlMessage = "无法调起系统安装器：" + e.getClass().getSimpleName() + (e.getMessage() == null ? "" : "（" + e.getMessage() + "）");
+            dlState = "error";
+            if (page == PAGE_ABOUT) render(false);
         }
     }
 
@@ -1310,11 +1507,12 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
         updateMessage = "";
         latestVersion = "";
         latestUrl = "";
+        resetUpdateDownload();
         checkForUpdates();
     }
 
     private void checkForUpdates() {
-        if ("checking".equals(updateState)) return;
+        if ("checking".equals(updateState) || "downloading".equals(dlState)) return;
         updateState = "checking";
         updateMessage = "";
         if (page == PAGE_ABOUT) render(false);
@@ -1370,7 +1568,7 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
                         url = bestAsset.optString("browser_download_url", "");
                         if (compareVersions(ver, current) > 0) {
                             state = "available";
-                            msg = "发现新" + channelName + " v" + ver + "，点击下方按钮下载安装包";
+                            msg = "发现新" + channelName + " v" + ver + "，可在应用内直接下载并安装";
                         } else {
                             state = "latest";
                             boolean currentStable = current.indexOf('-') < 0;
@@ -1389,6 +1587,10 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
             final String fState = state, fMsg = msg, fVer = ver, fUrl = url;
             runOnUiThread(() -> {
                 if (!channel.equals(updateChannel)) return; // 用户已切换通道，丢弃旧请求结果
+                // 查到的是另一个版本：丢弃旧版本的下载状态，避免拿旧包当新版本安装
+                if ("available".equals(fState) && !fVer.equals(dlVersion) && !"downloading".equals(dlState)) {
+                    resetUpdateDownload();
+                }
                 updateState = fState;
                 updateMessage = fMsg;
                 latestVersion = fVer;

@@ -10,8 +10,8 @@ android {
         applicationId = "com.kryon.cw2phone"
         minSdk = 31
         targetSdk = 34
-        versionCode = 5
-        versionName = "0.4.0-beta.2"
+        versionCode = 6
+        versionName = "0.5.0-beta.1"
         ndk {
             // 液态玻璃库自带 arm 原生加速库；真机 arm64/armv7 使用
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -61,4 +61,6 @@ android {
 
 dependencies {
     implementation("com.github.QWEA0:liquidglass:v2.0.11")
+    // 应用内更新下载完成后通过 FileProvider 把私有目录里的 APK 授权给系统安装器
+    implementation("androidx.core:core:1.17.0")
 }
