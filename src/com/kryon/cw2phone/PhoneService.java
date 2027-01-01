@@ -27,6 +27,8 @@ public final class PhoneService extends Service {
     public void onCreate() {
         super.onCreate();
         createChannel();
+        // 后台保活时也持续检查预备铃 / 上课铃 / 下课铃
+        try { CourseReminder.get(this).start(); } catch (Exception ignored) { }
     }
 
     @Override

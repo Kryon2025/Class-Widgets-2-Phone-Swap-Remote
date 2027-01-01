@@ -23,6 +23,15 @@ public final class PhonePrefs {
     private static final String KEY_SYNC = "last_sync_ms";
     private static final String KEY_HOST = "host_name";
     private static final String KEY_UPDATE_CHANNEL = "update_channel"; // stable / beta
+    private static final String KEY_FLIP_PEN = "flip_pen_enabled";
+    private static final String KEY_ONBOARDING_DONE = "onboarding_done";
+    private static final String KEY_LIQUID_GLASS = "liquid_glass_enabled";
+    private static final String KEY_DEFAULT_PAGE = "default_page";
+    private static final String KEY_ISLAND_ENABLED = "island_enabled";
+    private static final String KEY_PREP_BELL_ENABLED = "prep_bell_enabled";
+    private static final String KEY_START_BELL_ENABLED = "start_bell_enabled";
+    private static final String KEY_END_BELL_ENABLED = "end_bell_enabled";
+    private static final String KEY_PREP_MINUTES = "prep_bell_minutes";
 
     private final SharedPreferences sp;
     private final Context context;
@@ -111,4 +120,46 @@ public final class PhonePrefs {
     public void setUpdateChannel(String channel) {
         edit().putString(KEY_UPDATE_CHANNEL, channel == null ? "" : channel).apply();
     }
+
+    // ── 新手引导与界面偏好 ─────────────────────────────────────
+
+    /** 首次使用引导是否已完成（未完成时启动显示引导）。 */
+    public boolean isOnboardingDone() { return sp.getBoolean(KEY_ONBOARDING_DONE, false); }
+    public void setOnboardingDone(boolean done) { edit().putBoolean(KEY_ONBOARDING_DONE, done).apply(); }
+
+    /** 液态玻璃效果开关：默认开启；关闭后底栏与主要按钮改为不透明纯色。 */
+    public boolean isLiquidGlassEnabled() { return sp.getBoolean(KEY_LIQUID_GLASS, true); }
+    public void setLiquidGlassEnabled(boolean enabled) { edit().putBoolean(KEY_LIQUID_GLASS, enabled).apply(); }
+
+    /** 默认进入的页面：0 课表 / 1 换课 / 2 调休 / 3 连接 / 4 关于；默认 0。 */
+    public int getDefaultPage() {
+        int p = sp.getInt(KEY_DEFAULT_PAGE, 0);
+        return (p < 0 || p > 5) ? 0 : p;
+    }
+    public void setDefaultPage(int page) {
+        int p = (page < 0 || page > 5) ? 0 : page;
+        edit().putInt(KEY_DEFAULT_PAGE, p).apply();
+    }
+
+    /** 可选功能：翻页笔（默认启用，可在「关于 → 偏好设置」关闭）。 */
+    public boolean isFlipPenEnabled() { return sp.getBoolean(KEY_FLIP_PEN, true); }
+    public void setFlipPenEnabled(boolean enabled) { edit().putBoolean(KEY_FLIP_PEN, enabled).apply(); }
+
+    // ── 课程上岛 / 铃声提醒偏好 ─────────────────────────────────
+
+    /** 课程上岛：应用内灵动岛式课程 / 铃声提醒；默认开启。 */
+    public boolean isIslandEnabled() { return sp.getBoolean(KEY_ISLAND_ENABLED, true); }
+    public void setIslandEnabled(boolean enabled) { edit().putBoolean(KEY_ISLAND_ENABLED, enabled).apply(); }
+
+    /** 预备铃：上课前 N 分钟提醒；默认开启。 */
+    public boolean isPrepBellEnabled() { return sp.getBoolean(KEY_PREP_BELL_ENABLED, true); }
+    public void setPrepBellEnabled(boolean enabled) { edit().putBoolean(KEY_PREP_BELL_ENABLED, enabled).apply(); }
+    public int getPrepMinutes() { return Math.max(1, Math.min(30, sp.getInt(KEY_PREP_MINUTES, 5))); }
+    public void setPrepMinutes(int minutes) { edit().putInt(KEY_PREP_MINUTES, Math.max(1, Math.min(30, minutes))).apply(); }
+
+    /** 上课铃 / 下课铃提醒；默认开启。 */
+    public boolean isStartBellEnabled() { return sp.getBoolean(KEY_START_BELL_ENABLED, true); }
+    public void setStartBellEnabled(boolean enabled) { edit().putBoolean(KEY_START_BELL_ENABLED, enabled).apply(); }
+    public boolean isEndBellEnabled() { return sp.getBoolean(KEY_END_BELL_ENABLED, true); }
+    public void setEndBellEnabled(boolean enabled) { edit().putBoolean(KEY_END_BELL_ENABLED, enabled).apply(); }
 }
