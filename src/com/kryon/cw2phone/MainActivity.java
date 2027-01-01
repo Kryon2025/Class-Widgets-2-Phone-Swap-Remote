@@ -31,6 +31,7 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.animation.OvershootInterpolator;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -127,6 +128,8 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
     private String homeMessage = "";
     private String connectMessage = "";
     private String pairText = "";
+    /** 当前连接页里的配对码输入框（用于状态刷新时保留焦点/光标，避免输入被重建刷掉）。 */
+    private EditText pairEdit;
     private String appVersion = "0.4.0-beta.1";
     private int versionCode = 4;
 
@@ -310,12 +313,23 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
         } else if (!needsPair) {
             wasNeedingPair = false;
         }
+        if (keepPairInputAlive()) return;
         render(false);
+    }
+
+    /** 正在连接页输入配对码时暂停整页重建：心跳/状态检测刷新不应清掉用户输入或收起键盘。 */
+    private boolean keepPairInputAlive() {
+        return page == PAGE_CONNECT && session != null && session.isConnected() && !session.authed
+                && pairEdit != null && (pairEdit.hasFocus() || !pairText.isEmpty());
     }
 
     @Override
     public void onStateChanged() {
         pruneSelections();
+        if (keepPairInputAlive()) {
+            maybeShowCourseIslandOnChange();
+            return;
+        }
         render(false);
         maybeShowCourseIslandOnChange();
     }
@@ -397,6 +411,9 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
     private void render(boolean resetScroll) {
         if (content == null) return;
         int keep = resetScroll ? 0 : scroll.getScrollY();
+        boolean pairWasFocused = pairEdit != null && pairEdit.isAttachedToWindow() && pairEdit.hasFocus();
+        int pairSelStart = pairEdit != null ? pairEdit.getSelectionStart() : -1;
+        int pairSelEnd = pairEdit != null ? pairEdit.getSelectionEnd() : -1;
         content.removeAllViews();
         try {
             switch (page) {
@@ -411,6 +428,24 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
         } catch (Exception e) {
             content.removeAllViews();
             addText("界面渲染出错：" + e, 13f, Ui.DANGER, false, 30);
+        }
+        if (pairWasFocused && page == PAGE_CONNECT && pairEdit != null) {
+            final EditText target = pairEdit;
+            target.requestFocus();
+            int len = target.getText().length();
+            if (pairSelStart >= 0) {
+                int a = Math.max(0, Math.min(pairSelStart, len));
+                int b = Math.max(0, Math.min(pairSelEnd >= 0 ? pairSelEnd : pairSelStart, len));
+                target.setSelection(a, b);
+            }
+            target.postDelayed(() -> {
+                if (pairEdit == target && target.isAttachedToWindow() && target.hasFocus()) {
+                    try {
+                        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                        if (imm != null) imm.showSoftInput(target, InputMethodManager.SHOW_IMPLICIT);
+                    } catch (Exception ignored) { }
+                }
+            }, 120);
         }
         scroll.post(() -> scroll.scrollTo(0, resetScroll ? 0 : keep));
     }
@@ -1308,6 +1343,7 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
         card.addView(Ui.label(this, saved, 12.5f, Ui.MUTED, false), Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, dp(5)));
         add(card, 18);
 
+        pairEdit = null;
         if (!connectMessage.isEmpty()) add(banner("! " + connectMessage, Ui.DANGER), 12);
         if (!session.pairError.isEmpty() && session.isConnected()) add(banner("! " + session.pairError, Ui.DANGER), 12);
 
@@ -1335,6 +1371,7 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
                 addText("在电脑端 Class Widgets 2 → 设置 → 插件 → 手表课表，查看 6 位配对码：", 13f, Ui.MUTED, false, 8);
             }
             EditText edit = new EditText(this);
+            pairEdit = edit;
             edit.setInputType(InputType.TYPE_CLASS_NUMBER);
             edit.setKeyListener(DigitsKeyListener.getInstance("0123456789"));
             edit.setFilters(new InputFilter[]{new InputFilter.LengthFilter(6)});
@@ -1393,7 +1430,7 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
         }
         connectMessage = "";
         session.pair(code);
-        render(false);
+        // 不在这里整页重建：配对状态回调会更新界面；重建会丢失输入焦点和键盘。
     }
 
     // ── 关于与更新 ─────────────────────────────────────────────
