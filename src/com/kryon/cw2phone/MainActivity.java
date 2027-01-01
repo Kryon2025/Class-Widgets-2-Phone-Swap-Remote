@@ -13,6 +13,9 @@ import android.provider.Settings;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
 import android.os.Looper;
 import android.os.Build;
 import android.os.Bundle;
@@ -1564,6 +1567,7 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
         cl.setPadding(dp(18), dp(16), dp(18), dp(16));
         cl.setBackground(Ui.shape(this, Ui.CARD_SOLID, 22f));
         addChangelogItem(cl, "v" + appVersion, "当前测试版 · 2027-01-01", new String[]{
+                "翻页笔：按钮发送按键时不再弹出 Toast 提示，改为触觉反馈——发送成功短震一下，发送失败双短震提示",
                 "修复：按钮只保留按压缩放与平滑回弹，不再跟随手指平移弹回；底栏玻璃滴恢复 LiquidGlassTabBar 原生裁剪、弹性与拖动吸附，避免拖动时溢出/拉扯变形",
                 "修复系统上岛：补全 Android 16 POST_PROMOTED_NOTIFICATIONS 权限；按 DSH Go 使用平台 Notification.Builder + android.requestPromotedOngoing=true + Notification.ProgressStyle + setShortCriticalText 提交 Live Updates；通知页新增「发送系统实时更新测试」「实时更新（上岛）设置」按钮与 canPostPromotedNotifications / hasPromotableCharacteristics 诊断",
                 "新增「通知」标签页：课程上岛、预备铃（提前 5 / 10 / 15 分钟可选）、上课铃、下课铃提醒；课程上岛使用 Android 16 标准 Live Updates（promoted ongoing + shortCriticalText + 进度）请求系统状态栏胶囊 / 灵动岛显示，同时保留旧系统降级与应用内灵动岛浮层；附提醒记录与预览/测试按钮",
@@ -2598,20 +2602,36 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
     /** 通过 BLE 发送翻页按键给电脑插件（与手表端 flip_page 命令一致）。 */
     private void flipAction(String action) {
         if (!session.isReady()) {
-            toast("尚未连接电脑，请先连接并配对");
+            vibrateFlip(false);
             return;
         }
         try {
             JSONObject args = new JSONObject();
             args.put("action", action);
-            boolean sent = session.request("flip_page", args, (ok, msg, state) -> {
-                if (ok) toast(msg == null || msg.isEmpty() ? "已发送" : msg);
-                else toast("翻页失败：" + (msg == null ? "未知错误" : msg));
-            });
-            if (!sent) toast("蓝牙发送失败，请确认电脑连接正常");
+            boolean sent = session.request("flip_page", args, (ok, msg, state) -> vibrateFlip(ok));
+            if (!sent) vibrateFlip(false);
         } catch (Exception e) {
-            toast("发送失败：" + e.getMessage());
+            vibrateFlip(false);
         }
+    }
+
+    /** 翻页笔触觉反馈：发送成功短震一下，失败用双短震提示；不弹 Toast 打扰演示。 */
+    private void vibrateFlip(boolean ok) {
+        try {
+            Vibrator v;
+            if (Build.VERSION.SDK_INT >= 31) {
+                VibratorManager vm = (VibratorManager) getSystemService(VIBRATOR_MANAGER_SERVICE);
+                v = vm == null ? null : vm.getDefaultVibrator();
+            } else {
+                v = (Vibrator) getSystemService(VIBRATOR_SERVICE);
+            }
+            if (v == null || !v.hasVibrator()) return;
+            if (ok) {
+                v.vibrate(VibrationEffect.createOneShot(18L, 160));
+            } else {
+                v.vibrate(VibrationEffect.createWaveform(new long[]{0L, 40L, 60L, 40L}, -1));
+            }
+        } catch (Exception ignored) { }
     }
 
     // ── 通知页 / 课程上岛 / 铃声提醒 ───────────────────────────

@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- 翻页笔按下后的触觉反馈 -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Android 16 QPR1+ 系统实时更新 / 灵动岛提升（普通权限，安装时授予；旧系统忽略） -->
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.INTERNET" />
