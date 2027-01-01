@@ -8,48 +8,40 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.animation.DecelerateInterpolator;
-import android.view.animation.OvershootInterpolator;
 
 /**
- * 主要按钮的轻量弹性触摸反馈（可同时用于玻璃按钮、圆形 FAB 与普通 TextView 按钮）：
- *   - 按下轻微缩放，松手回到原始大小；
- *   - 横向/纵向拖动时按钮跟手平移，但两个方向都限幅；
- *   - 松手或被父容器取消时，用 OvershootInterpolator 把 translation 弹回 0、scale 弹回 1；
- *   - 未拖动时照常 performClick() 触发原有 OnClickListener，拖动后松手不会误触；
- *   - 不调用 requestDisallowInterceptTouchEvent：在 ScrollView 内父容器仍可正常拦截垂直滚动，
- *     按钮会收到 ACTION_CANCEL 并回弹，不会破坏页面滚动。
+ * 按钮按压反馈（玻璃按钮、圆形 FAB、普通按钮通用）：
+ * - 按下时轻微缩小，松手/取消后平滑回到 1；
+ * - 不再给按钮本身加可拖动位移。按钮不是独立浮层，跟手平移后弹回会显得像“按钮飞出去又弹回来”；
+ *   拖动只属于底栏的玻璃滴指示器（由 LiquidGlassTabBar 自己处理跟手与吸附）；
+ * - 不拦截 ScrollView 的纵向滚动：父容器接管后收到 ACTION_CANCEL 会平滑回弹；
+ * - 未移动的普通点击才调用 performClick()，避免滑过按钮误触。
  */
 final class ElasticTouch implements View.OnTouchListener {
-    private static final long PRESS_MS = 110L;
-    private static final long REBOUND_MS = 420L;
-    private static final float OVERSHOOT_TENSION = 1.8f;
+    private static final long PRESS_MS = 90L;
+    private static final long RELEASE_MS = 230L;
 
     private final float pressScale;
-    private final float maxDragX;
-    private final float maxDragY;
     private final int touchSlop;
-
     private float downRawX;
     private float downRawY;
     private boolean active;
-    private boolean dragging;
+    private boolean moved;
     private ValueAnimator animator;
 
-    private ElasticTouch(View view, float pressScale, float maxDragXDp, float maxDragYDp) {
+    private ElasticTouch(View view, float pressScale) {
         Resources res = view.getResources();
         float density = res.getDisplayMetrics().density;
         this.pressScale = Math.max(0.5f, Math.min(1f, pressScale));
-        this.maxDragX = Math.max(1f, maxDragXDp * density);
-        this.maxDragY = Math.max(1f, maxDragYDp * density);
         this.touchSlop = ViewConfiguration.get(view.getContext()).getScaledTouchSlop();
     }
 
-    /** 默认：按下缩到 96%，横向最多 18dp、纵向最多 12dp，松手 Overshoot 回弹。 */
-    static void attach(View view) { attach(view, 0.96f, 18f, 12f); }
+    static void attach(View view) { attach(view, 0.96f, 0f, 0f); }
 
-    static void attach(View view, float pressScale, float maxDragXDp, float maxDragYDp) {
+    /** 保留旧签名兼容各页面调用；拖动参数不再使用（按钮只做按压反馈）。 */
+    static void attach(View view, float pressScale, float ignoredMaxDragXDp, float ignoredMaxDragYDp) {
         if (view == null) return;
-        view.setOnTouchListener(new ElasticTouch(view, pressScale, maxDragXDp, maxDragYDp));
+        view.setOnTouchListener(new ElasticTouch(view, pressScale));
     }
 
     @Override
@@ -59,114 +51,59 @@ final class ElasticTouch implements View.OnTouchListener {
             case MotionEvent.ACTION_DOWN:
                 cancelAnimator();
                 active = true;
-                dragging = false;
+                moved = false;
                 downRawX = event.getRawX();
                 downRawY = event.getRawY();
-                press(v);
+                animateScale(v, pressScale, PRESS_MS);
                 return true;
 
-            case MotionEvent.ACTION_MOVE: {
+            case MotionEvent.ACTION_MOVE:
                 if (!active) return false;
-                float dx = event.getRawX() - downRawX;
-                float dy = event.getRawY() - downRawY;
-                if (!dragging && Math.hypot(dx, dy) > touchSlop) {
-                    dragging = true;
-                    cancelAnimator();
-                    v.setScaleX(pressScale);
-                    v.setScaleY(pressScale);
-                }
-                if (dragging) {
-                    v.setTranslationX(clamp(dx, maxDragX));
-                    v.setTranslationY(clamp(dy, maxDragY));
-                }
+                if (Math.hypot(event.getRawX() - downRawX, event.getRawY() - downRawY) > touchSlop) moved = true;
                 return true;
-            }
 
-            case MotionEvent.ACTION_UP: {
+            case MotionEvent.ACTION_UP:
                 if (!active) return false;
                 active = false;
-                boolean wasDragging = dragging;
-                dragging = false;
-                cancelAnimator();
-                // 只有未发生拖动的普通点击才触发原操作；拖动后松手只回弹，不误触。
-                if (!wasDragging) v.performClick();
-                rebound(v);
+                boolean click = !moved;
+                animateScale(v, 1f, RELEASE_MS);
+                if (click) v.performClick();
                 return true;
-            }
 
-            case MotionEvent.ACTION_CANCEL: {
+            case MotionEvent.ACTION_CANCEL:
                 if (!active) return false;
                 active = false;
-                dragging = false;
-                cancelAnimator();
-                // 被父容器（如 ScrollView 接管垂直滚动）取消：只回弹，不触发点击。
-                rebound(v);
+                animateScale(v, 1f, RELEASE_MS);
                 return true;
-            }
 
             default:
                 return active;
         }
     }
 
-    private static float clamp(float value, float limit) {
-        if (value > limit) return limit;
-        if (value < -limit) return -limit;
-        return value;
-    }
-
-    /** 按下：从当前状态（可能正处于上一次回弹中途）平滑缩放到 pressScale，并回到原位。 */
-    private void press(final View v) {
-        final float fromScaleX = v.getScaleX();
-        final float fromScaleY = v.getScaleY();
-        final float fromTx = v.getTranslationX();
-        final float fromTy = v.getTranslationY();
-        if (fromScaleX == pressScale && fromScaleY == pressScale && fromTx == 0f && fromTy == 0f) return;
+    /** 平滑缩放：按下用减速，松手用无过冲的减速回弹，避免按钮放大弹跳和跟手漂移。 */
+    private void animateScale(final View v, final float target, long duration) {
+        final float from = v.getScaleX();
+        if (Math.abs(from - target) < 0.0005f && v.getTranslationX() == 0f && v.getTranslationY() == 0f) return;
         ValueAnimator a = ValueAnimator.ofFloat(0f, 1f);
-        a.setDuration(PRESS_MS);
-        a.setInterpolator(new DecelerateInterpolator(1.8f));
+        a.setDuration(duration);
+        a.setInterpolator(new DecelerateInterpolator(1.6f));
         a.addUpdateListener(anim -> {
             float f = (float) anim.getAnimatedValue();
-            v.setScaleX(fromScaleX + (pressScale - fromScaleX) * f);
-            v.setScaleY(fromScaleY + (pressScale - fromScaleY) * f);
-            v.setTranslationX(fromTx * (1f - f));
-            v.setTranslationY(fromTy * (1f - f));
-        });
-        a.addListener(new AnimatorListenerAdapter() {
-            @Override public void onAnimationEnd(Animator animation) {
-                if (animator == animation) animator = null;
-            }
-        });
-        animator = a;
-        a.start();
-    }
-
-    /** 松手/取消：OvershootInterpolator 弹性回弹，translation 回 0，scale 回 1。 */
-    private void rebound(final View v) {
-        final float fromScaleX = v.getScaleX();
-        final float fromScaleY = v.getScaleY();
-        final float fromTx = v.getTranslationX();
-        final float fromTy = v.getTranslationY();
-        if (fromScaleX == 1f && fromScaleY == 1f && fromTx == 0f && fromTy == 0f) return;
-        ValueAnimator a = ValueAnimator.ofFloat(0f, 1f);
-        a.setDuration(REBOUND_MS);
-        a.setInterpolator(new OvershootInterpolator(OVERSHOOT_TENSION));
-        a.addUpdateListener(anim -> {
-            float f = (float) anim.getAnimatedValue();
-            v.setScaleX(fromScaleX + (1f - fromScaleX) * f);
-            v.setScaleY(fromScaleY + (1f - fromScaleY) * f);
-            v.setTranslationX(fromTx * (1f - f));
-            v.setTranslationY(fromTy * (1f - f));
+            float scale = from + (target - from) * f;
+            v.setScaleX(scale);
+            v.setScaleY(scale);
         });
         a.addListener(new AnimatorListenerAdapter() {
             @Override public void onAnimationEnd(Animator animation) {
                 if (animator == animation) {
                     animator = null;
-                    // 回弹结束（含 Overshoot 过冲后）严格落回原位与原始大小。
-                    v.setScaleX(1f);
-                    v.setScaleY(1f);
-                    v.setTranslationX(0f);
-                    v.setTranslationY(0f);
+                    if (target == 1f) {
+                        v.setScaleX(1f);
+                        v.setScaleY(1f);
+                        v.setTranslationX(0f);
+                        v.setTranslationY(0f);
+                    }
                 }
             }
         });

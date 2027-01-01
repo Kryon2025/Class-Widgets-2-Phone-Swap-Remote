@@ -10,8 +10,10 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 
 import androidx.core.app.NotificationCompat;
 
@@ -30,6 +32,9 @@ import java.util.Set;
  * 由电脑同步来的今日课表 + 手机设备时间计算触发点；到点后：
  *   1) 发送系统高优先级通知（铃声音量 / 锁屏可见 / 点击打开通知页）；
  *   2) 若开启「课程上岛」，通知当前 Activity 在应用内顶部弹出灵动岛式课程提醒。
+ * 同时维护一条 Android 16 Live Updates 常驻实时更新通知（课程上岛），按 DSH Go 的做法：
+ * 平台 Notification.Builder + android.requestPromotedOngoing=true + ProgressStyle + setShortCriticalText，
+ * 并在 AndroidManifest 声明 POST_PROMOTED_NOTIFICATIONS。
  * 提醒在每个「日期 + 课程 + 类型」只触发一次，已触发记录持久化，重启不会重复响铃。
  */
 public final class CourseReminder {
@@ -87,6 +92,9 @@ public final class CourseReminder {
     private boolean started = false;
     private int notifyId = 4100;
     private String liveKey = "";
+    private long liveTestUntil = 0L;
+    /** 最近一次构建的实时更新是否满足系统可提升特征：-1 未知 / 0 否 / 1 是。 */
+    private volatile int lastPromotable = -1;
 
     private final Runnable tick = new Runnable() {
         @Override public void run() {
@@ -192,16 +200,30 @@ public final class CourseReminder {
         } catch (Exception ignored) { }
     }
 
-    /** 给通知页显示的「系统实时更新（Live Updates）」可用性说明。 */
+    /** 给通知页显示的「系统实时更新（Live Updates）」可用性说明与排查文案。 */
     public String liveUpdateStatus() {
         try {
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return "无法访问系统通知服务";
+            if (!nm.areNotificationsEnabled()) return "系统已关闭本应用的通知权限：请先在系统设置中允许通知";
             if (Build.VERSION.SDK_INT >= 36) {
+                boolean declared = false;
+                try {
+                    android.content.pm.PackageInfo pi = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), PackageManager.GET_PERMISSIONS);
+                    if (pi.requestedPermissions != null) {
+                        for (String p : pi.requestedPermissions) {
+                            if ("android.permission.POST_PROMOTED_NOTIFICATIONS".equals(p)) { declared = true; break; }
+                        }
+                    }
+                } catch (Exception ignored) { }
                 boolean can = false;
                 try { can = nm.canPostPromotedNotifications(); } catch (Exception ignored) { }
-                if (can) return "系统实时更新（Android 16 Live Updates）已允许：课程上岛会以标准 promoted ongoing 通知显示在状态栏胶囊 / 系统灵动岛（不同厂商的显示样式可能不同）";
-                return "当前未获得系统「实时更新 / 特别通知」提升权限：仍会发送持续通知 + 应用内上岛；可在系统设置 → 通知 → 本应用 / 实时更新 中开启（部分品牌叫「流体云 / 原子岛 / 实时通知」）";
+                NotificationChannel live = nm.getNotificationChannel(CHANNEL_LIVE_ID);
+                int imp = live == null ? NotificationManager.IMPORTANCE_DEFAULT : live.getImportance();
+                if (!declared) return "诊断：Android 16 已安装，但应用清单缺少 POST_PROMOTED_NOTIFICATIONS 权限声明，系统不会提升实时更新";
+                if (imp <= NotificationManager.IMPORTANCE_MIN) return "诊断：课程实时更新通道已被系统设为最低/静音，最低重要级别不会被提升到灵动岛；请在系统通知设置中调高本应用通知";
+                if (can) return "系统实时更新（Android 16 Live Updates）已允许：课程上岛通过标准 promoted ongoing 通知（附加 android.requestPromotedOngoing=true、ProgressStyle、setShortCriticalText）提交，由系统显示在状态栏胶囊 / 灵动岛" + (lastPromotable < 0 ? "" : "；最近一次通知可提升特征：" + (lastPromotable == 1 ? "满足" : "不满足（请检查通知样式/通道）"));
+                return "诊断：应用已声明权限并发送请求，但系统尚未允许本应用提升通知（canPostPromotedNotifications=false）。请点下方「实时更新（上岛）设置」在系统中允许本应用的实时活动 / 实时更新；若机型或系统版本不支持，将只显示普通持续通知";
             }
             return "当前手机系统为 Android " + Build.VERSION.SDK_INT + "，低于 Android 16（API 36）：已发送持续通知 + 应用内上岛；升级到 Android 16 后会通过系统标准 Live Updates 接口请求上岛";
         } catch (Exception e) {
@@ -209,22 +231,87 @@ public final class CourseReminder {
         }
     }
 
+    /** Android 16 系统「实时活动 / 实时更新」授权页（QPR1+ 可用，部分厂商改名）。 */
+    public Intent promotionSettingsIntent() {
+        Intent i = new Intent("android.settings.APP_NOTIFICATION_PROMOTION_SETTINGS");
+        i.putExtra(Settings.EXTRA_APP_PACKAGE, ctx.getPackageName());
+        return i;
+    }
+
     private void cancelLiveNotification() {
         try {
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) nm.cancel(LIVE_NOTIFICATION_ID);
             liveKey = "";
+            liveTestUntil = 0L;
         } catch (Exception ignored) { }
     }
 
+    private PendingIntent liveOpenIntent() {
+        Intent open = new Intent(ctx, MainActivity.class);
+        open.putExtra("open_page", "home");
+        open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        return PendingIntent.getActivity(ctx, 990, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
     /**
-     * 维护一条常驻「课程上岛」实时更新通知：
-     * Android 16+ 使用标准 NotificationCompat#setRequestPromotedOngoing + setShortCriticalText + 进度，
-     * 系统可将其提升为 Live Updates 状态胶囊 / 灵动岛；低版本系统则作为普通持续通知展示。
+     * 按 DSH Go 的方式构建系统实时更新：
+     * Android 16（API 36）走平台 Notification.Builder：
+     *   - addExtras(android.requestPromotedOngoing=true)
+     *   - setShortCriticalText(...)，并设置 ProgressStyle / BigTextStyle 以满足 promotable characteristics
+     *   - setOngoing(true) / setOnlyAlertOnce(true)
+     * 同时需在清单声明 POST_PROMOTED_NOTIFICATIONS，通道不得为 IMPORTANCE_MIN。
+     * Android 16 以下自动降级为普通持续通知（NotificationCompat.BigTextStyle + setProgress）。
      */
+    private Notification buildLiveNotification(String title, String text, String shortText, int accent, int progress) {
+        if (Build.VERSION.SDK_INT >= 36) {
+            Notification.Builder b = new Notification.Builder(ctx, CHANNEL_LIVE_ID)
+                    .setSmallIcon(R.drawable.ic_stat_class)
+                    .setColor(accent)
+                    .setContentTitle(title)
+                    .setContentText(text)
+                    .setOngoing(true)
+                    .setOnlyAlertOnce(true)
+                    .setShowWhen(false)
+                    .setCategory(progress >= 0 ? Notification.CATEGORY_PROGRESS : Notification.CATEGORY_STATUS)
+                    .setVisibility(Notification.VISIBILITY_PUBLIC)
+                    .setContentIntent(liveOpenIntent());
+            if (progress >= 0) {
+                Notification.ProgressStyle ps = new Notification.ProgressStyle();
+                ps.setProgress(Math.max(0, Math.min(100, progress)));
+                b.setStyle(ps);
+            } else {
+                b.setStyle(new Notification.BigTextStyle().bigText(text));
+            }
+            b.setShortCriticalText(shortText);
+            Bundle extras = new Bundle();
+            extras.putBoolean("android.requestPromotedOngoing", true);
+            b.addExtras(extras);
+            return b.build();
+        }
+        NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CHANNEL_LIVE_ID)
+                .setSmallIcon(R.drawable.ic_stat_class)
+                .setColor(accent)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setShowWhen(false)
+                .setSilent(true)
+                .setCategory(NotificationCompat.CATEGORY_EVENT)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setContentIntent(liveOpenIntent());
+        if (progress >= 0) b.setProgress(100, progress, false);
+        return b.build();
+    }
+
+    /** 维护一条常驻「课程上岛」实时更新通知：当前/下一节课程随时间更新。 */
     private void updateLiveNotification(ScheduleState st, int nowSec) {
         try {
             if (!prefs.isIslandEnabled()) { cancelLiveNotification(); return; }
+            if (System.currentTimeMillis() < liveTestUntil) return; // 测试通知展示窗口内不覆盖
             if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null || !nm.areNotificationsEnabled()) return;
@@ -258,31 +345,28 @@ public final class CourseReminder {
                 shortText = "下一节 " + name;
             }
             ensureChannel();
-            Intent open = new Intent(ctx, MainActivity.class);
-            open.putExtra("open_page", "home");
-            open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            PendingIntent pi = PendingIntent.getActivity(ctx, 990, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-            NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CHANNEL_LIVE_ID)
-                    .setSmallIcon(R.drawable.ic_stat_class)
-                    .setColor(accent)
-                    .setContentTitle(title)
-                    .setContentText(text)
-                    .setStyle(new NotificationCompat.BigTextStyle().bigText(text))
-                    .setOngoing(true)
-                    .setOnlyAlertOnce(true)
-                    .setShowWhen(false)
-                    .setSilent(true)
-                    .setCategory(NotificationCompat.CATEGORY_EVENT)
-                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                    .setPriority(NotificationCompat.PRIORITY_LOW)
-                    .setContentIntent(pi)
-                    // Android 16 Live Updates（核心库在旧系统上自动降级为普通持续通知）
-                    .setShortCriticalText(shortText)
-                    .setRequestPromotedOngoing(true);
-            if (progress >= 0) b.setProgress(100, progress, false);
-            nm.notify(LIVE_NOTIFICATION_ID, b.build());
+            Notification liveNotification = buildLiveNotification(title, text, shortText, accent, progress);
+            lastPromotable = Build.VERSION.SDK_INT >= 36 && liveNotification.hasPromotableCharacteristics() ? 1 : 0;
+            nm.notify(LIVE_NOTIFICATION_ID, liveNotification);
             liveKey = title + "|" + progress;
         } catch (Exception ignored) { }
+    }
+
+    /** 通知页「发送系统实时更新测试」：用同一条实时更新通道展示一条 30 秒的示例课程。返回是否已成功提交。 */
+    public boolean sendTestLiveUpdate() {
+        try {
+            if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false;
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null || !nm.areNotificationsEnabled()) return false;
+            ensureChannel();
+            liveTestUntil = System.currentTimeMillis() + 30000L;
+            Notification n = buildLiveNotification("正在上课 · 语文（测试）", "第 3 节 · 08:00 – 08:45 · 课程上岛系统实时更新测试", "第3节 语文", Ui.ACCENT, 45);
+            lastPromotable = Build.VERSION.SDK_INT >= 36 && n.hasPromotableCharacteristics() ? 1 : 0;
+            nm.notify(LIVE_NOTIFICATION_ID, n);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private void check() {

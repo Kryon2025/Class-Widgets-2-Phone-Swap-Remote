@@ -417,8 +417,6 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
         // 纯色背景（#070B12），不再绘制极光/点阵/光环
         root.setBackgroundColor(Ui.BG_TOP);
         // 液态玻璃底栏拖动/回弹时玻璃滴会临时放大并越出子视图边界：父容器和底栏自身都不能裁剪子视图。
-        root.setClipChildren(false);
-        root.setClipToPadding(false);
 
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -435,10 +433,8 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
         tabBar.setEnableDynamicBackground(true);
         tabBar.setGlassTint(0x26081220);
         tabBar.setSelectedTintColor(0xFF3DD9C8);
-        // 修复长按拖动玻璃滴时被父容器/自身 padding 裁剪：root 与 tabBar 都不裁剪子视图，并调大弹性。
-        tabBar.setClipChildren(false);
-        tabBar.setClipToPadding(false);
-        tabBar.setElasticity(1.35f);
+        // 玻璃滴拖拽由 LiquidGlassTabBar 自己钳制在标签行内并吸附；不要关闭祖先裁剪或抬高弹性系数，
+        // 否则玻璃滴会溢出底栏、采样到透明背景或拉扯变形。
         List<LiquidGlassTabBar.TabItem> items = new ArrayList<>();
         items.add(new LiquidGlassTabBar.TabItem("课表", getDrawable(R.drawable.ic_tab_schedule)));
         items.add(new LiquidGlassTabBar.TabItem("换课", getDrawable(R.drawable.ic_tab_swap)));
@@ -1568,6 +1564,8 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
         cl.setPadding(dp(18), dp(16), dp(18), dp(16));
         cl.setBackground(Ui.shape(this, Ui.CARD_SOLID, 22f));
         addChangelogItem(cl, "v" + appVersion, "当前测试版 · 2027-01-01", new String[]{
+                "修复：按钮只保留按压缩放与平滑回弹，不再跟随手指平移弹回；底栏玻璃滴恢复 LiquidGlassTabBar 原生裁剪、弹性与拖动吸附，避免拖动时溢出/拉扯变形",
+                "修复系统上岛：补全 Android 16 POST_PROMOTED_NOTIFICATIONS 权限；按 DSH Go 使用平台 Notification.Builder + android.requestPromotedOngoing=true + Notification.ProgressStyle + setShortCriticalText 提交 Live Updates；通知页新增「发送系统实时更新测试」「实时更新（上岛）设置」按钮与 canPostPromotedNotifications / hasPromotableCharacteristics 诊断",
                 "新增「通知」标签页：课程上岛、预备铃（提前 5 / 10 / 15 分钟可选）、上课铃、下课铃提醒；课程上岛使用 Android 16 标准 Live Updates（promoted ongoing + shortCriticalText + 进度）请求系统状态栏胶囊 / 灵动岛显示，同时保留旧系统降级与应用内灵动岛浮层；附提醒记录与预览/测试按钮",
                 "新增「翻页笔」二级页面：首页入口（可在关于 → 偏好设置开关）进入，布局与手表端一致；可控制电脑演示文稿 上一页 / 下一页 / 全屏 F5 / 退出 Esc / 播放空格，与手表端共用电脑插件 flip_page 命令",
                 "首次使用引导：欢迎页 → 液态玻璃效果开关（实时预览）→ 默认进入界面（课表 / 换课 / 调休 / 连接 / 关于），完成后记住选择",
@@ -2744,6 +2742,29 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
         actionRow.addView(previewBtn, al1);
         actionRow.addView(testBtn, al2);
         add(actionRow, 12);
+
+        if (reminder == null) reminder = CourseReminder.get(this);
+        LinearLayout liveActionRow = Ui.horizontal(this);
+        TextView testLiveBtn = buttonOutline("发送系统实时更新测试", Ui.ACCENT, () -> {
+            boolean ok = reminder.sendTestLiveUpdate();
+            toast(ok ? "已发送系统实时更新，约 30 秒内有效；若系统允许提升，会显示在状态栏胶囊 / 灵动岛" : "发送失败：请先允许本应用通知权限");
+        });
+        LinearLayout.LayoutParams ll1 = Ui.lpWeight(1f, ViewGroup.LayoutParams.WRAP_CONTENT, 0);
+        ll1.rightMargin = dp(5);
+        liveActionRow.addView(testLiveBtn, ll1);
+        if (Build.VERSION.SDK_INT >= 36) {
+            Intent promo = reminder.promotionSettingsIntent();
+            if (promo.resolveActivity(getPackageManager()) != null) {
+                TextView promoBtn = buttonOutline("实时更新（上岛）设置", Ui.ACCENT, () -> {
+                    try { startActivity(promo); } catch (Exception e) { toast("无法打开实时更新设置：" + e.getClass().getSimpleName()); }
+                });
+                LinearLayout.LayoutParams ll2 = Ui.lpWeight(1f, ViewGroup.LayoutParams.WRAP_CONTENT, 0);
+                ll2.leftMargin = dp(5);
+                liveActionRow.addView(promoBtn, ll2);
+            }
+        }
+        add(liveActionRow, 10);
+        addText("「发送系统实时更新测试」使用与课程上岛相同的实时更新通道，显示约 30 秒（第 3 节 · 语文 · 45%）。若它出现在状态栏胶囊 / 灵动岛，说明系统实时更新已打通；若只是普通通知，请查看上方诊断文字与系统设置。", 11.5f, Ui.MUTED, false, 6);
 
         // 2) 铃声提醒
         addSectionTitle("铃声提醒");
