@@ -789,7 +789,7 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
         if (hasState) add(buildHeroCard(st), 16);
 
         if (!hasState) {
-            add(infoCard("还没有课表数据", "1. 在电脑上打开 Class Widgets 2，启用「手表课表 · CW2 Watch」插件并保持运行。\n2. 打开手机蓝牙与 CW2 课表，应用会自动发现并连接电脑。\n3. 首次连接后在「连接」页输入电脑插件设置里显示的 6 位配对码。"), 16);
+            add(infoCard("还没有课表数据", "1. 在电脑上打开 Class Widgets 2，启用「手表课表 · CW2 Watch」插件并保持运行。\n2. 打开手机蓝牙与 CW2 课表，应用会自动发现并连接电脑。\n3. 首次连接后在「连接」页输入配对码：在电脑端插件点击「添加设备」→ 选择「手机」，输入独立窗口中显示的 6 位配对码。"), 16);
             add(buttonPrimary("去连接电脑", () -> openPage(PAGE_CONNECT, true)), 16);
         } else if (st.entries.isEmpty()) {
             add(emptyCard(), 16);
@@ -1368,7 +1368,7 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
             if (!subscribed) {
                 addText("电脑已连上，正在等待通知通道就绪… 可以先输入 6 位配对码，就绪后会自动发送：", 13f, Ui.WARN, false, 8);
             } else {
-                addText("在电脑端 Class Widgets 2 → 设置 → 插件 → 手表课表，查看 6 位配对码：", 13f, Ui.MUTED, false, 8);
+                addText("在电脑端 Class Widgets 2 → 设置 → 插件 → 蓝牙换课 →「已配对的遥控端」点击「添加设备」→ 选择「手机」，查看独立窗口中显示的 6 位配对码：", 13f, Ui.MUTED, false, 8);
             }
             EditText edit = new EditText(this);
             pairEdit = edit;
@@ -1412,7 +1412,7 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
                         .setPositiveButton("全部清除", (d, w) -> { pairText = ""; session.unpairAll(); toast("已清除本机全部配对"); render(false); }).show()), 12);
             }
         } else {
-            add(infoCard("等待电脑连接", "1. 电脑蓝牙已打开，Class Widgets 2 正在运行，并且「手表课表 · CW2 Watch」插件已启用。\n2. 手机蓝牙已打开，并允许本应用使用「附近的设备」。\n3. 连上后这里会出现 6 位配对码输入框，输入电脑端设置里显示的配对码即可。"), 16);
+            add(infoCard("等待电脑连接", "1. 电脑蓝牙已打开，Class Widgets 2 正在运行，并且「手表课表 · CW2 Watch」插件已启用。\n2. 手机蓝牙已打开，并允许本应用使用「附近的设备」。\n3. 连上后这里会出现 6 位配对码输入框：在电脑端插件点击「添加设备」→ 选择「手机」，把独立窗口里显示的配对码输入即可。"), 16);
             if (session.gattState == GattServerManager.STATE_ERROR) {
                 add(buttonOutline("重试蓝牙", Ui.ACCENT, () -> { connectMessage = ""; session.restartBridge(); toast("正在重新启动蓝牙服务…"); render(false); }), 14);
             }
