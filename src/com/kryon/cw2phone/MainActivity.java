@@ -130,6 +130,9 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
     private String pairText = "";
     /** 当前连接页里的配对码输入框（用于状态刷新时保留焦点/光标，避免输入被重建刷掉）。 */
     private EditText pairEdit;
+    // 连接页的常驻控件引用：状态变化时原地刷新文字/启用状态，不整页重建（输入框不会被销毁）
+    private View connDot;
+    private TextView connStatusTv, connDetailTv, connSubDetailTv, connSavedTv, connErrorTv, connPairHintTv, connPairBtn;
     private String appVersion = "0.4.0-beta.1";
     private int versionCode = 4;
 
@@ -313,20 +316,19 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
         } else if (!needsPair) {
             wasNeedingPair = false;
         }
-        if (keepPairInputAlive()) return;
+        // 连接页未配对时原地刷新状态卡片与配对按钮；输入框、键盘与已输入内容完全不重建。
+        if (page == PAGE_CONNECT && !session.authed && connStatusTv != null) {
+            refreshConnectLive();
+            return;
+        }
         render(false);
-    }
-
-    /** 正在连接页输入配对码时暂停整页重建：心跳/状态检测刷新不应清掉用户输入或收起键盘。 */
-    private boolean keepPairInputAlive() {
-        return page == PAGE_CONNECT && session != null && session.isConnected() && !session.authed
-                && pairEdit != null && (pairEdit.hasFocus() || !pairText.isEmpty());
     }
 
     @Override
     public void onStateChanged() {
         pruneSelections();
-        if (keepPairInputAlive()) {
+        if (page == PAGE_CONNECT && !session.authed && connStatusTv != null) {
+            refreshConnectLive();
             maybeShowCourseIslandOnChange();
             return;
         }
@@ -344,7 +346,8 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
             openPage(PAGE_HOME, true);
         } else {
             connectMessage = message == null ? "配对失败" : message;
-            render(false);
+            if (page == PAGE_CONNECT && !session.authed && connStatusTv != null) refreshConnectLive();
+            else render(false);
         }
     }
 
@@ -706,10 +709,11 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
         b.setGravity(Gravity.CENTER);
         b.setPadding(dp(18), dp(14), dp(18), dp(14));
         b.setBackground(Ui.shape(this, enabled ? Ui.ACCENT : Ui.CARD_SOFT, 28f));
+        b.setEnabled(enabled);
         b.setAlpha(enabled ? 1f : 0.75f);
-        b.setOnClickListener(v -> { if (enabled) action.run(); });
-        // 可用时才有按压缩放 / 拖动回弹；禁用态不响应也不会有弹性反馈
-        if (enabled) ElasticTouch.attach(b, 0.96f, 18f, 12f);
+        // 点击时读取当前启用状态（而不是捕获创建时的值），之后 setEnabled(true/false) 才能生效
+        b.setOnClickListener(v -> { if (v.isEnabled()) action.run(); });
+        ElasticTouch.attach(b, 0.96f, 18f, 12f);
         return b;
     }
 
@@ -1302,50 +1306,43 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
     // ── 连接页 ─────────────────────────────────────────────────
 
     private void buildConnect() {
-        addHeader("CONNECT", "连接电脑", "蓝牙 BLE · 与 Class Widgets 2 的「手表课表」插件通信");
+        addHeader("CONNECT", "连接电脑", "蓝牙 BLE · 与 Class Widgets 2 的「蓝牙换课」插件通信");
         boolean authed = session.authed;
-        boolean subscribed = session.gattState == GattServerManager.STATE_SUBSCRIBED;
-        boolean connected = session.isConnected();
+        connDot = null;
+        connStatusTv = null;
+        connDetailTv = null;
+        connSubDetailTv = null;
+        connSavedTv = null;
+        connErrorTv = null;
+        connPairHintTv = null;
+        connPairBtn = null;
+        pairEdit = null;
 
         LinearLayout card = Ui.vertical(this);
         card.setPadding(dp(18), dp(17), dp(18), dp(17));
         card.setBackground(Ui.shapeStroke(this, Ui.CARD_SOLID, 22f, Ui.HAIRLINE, 1f));
         LinearLayout statusRow = Ui.horizontal(this);
-        View dot = new View(this);
-        int dotColor = authed ? Ui.ACCENT : (session.gattState == GattServerManager.STATE_ERROR ? Ui.DANGER : Ui.WARN);
-        dot.setBackground(Ui.shape(this, dotColor, 10));
-        statusRow.addView(dot, new LinearLayout.LayoutParams(dp(11), dp(11)));
-        TextView statusTv = Ui.label(this, session.getStatusText(), 18f, authed ? Ui.ACCENT : Ui.TEXT, true);
+        connDot = new View(this);
+        statusRow.addView(connDot, new LinearLayout.LayoutParams(dp(11), dp(11)));
+        connStatusTv = Ui.label(this, session.getStatusText(), 18f, Ui.TEXT, true);
         LinearLayout.LayoutParams slp = Ui.lpWeight(1f, ViewGroup.LayoutParams.WRAP_CONTENT, 0);
         slp.leftMargin = dp(10);
-        statusRow.addView(statusTv, slp);
+        statusRow.addView(connStatusTv, slp);
         card.addView(statusRow);
-        String detail = "本机：" + session.deviceName + " · " + session.deviceId;
-        String peer = session.getPeerName();
-        if (peer != null && !peer.isEmpty()) detail += "\n电脑：" + peer;
-        card.addView(Ui.label(this, detail, 12.5f, Ui.MUTED, false), Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, dp(10)));
-        if (subscribed) {
-            String d2 = "MTU " + session.getMtu() + (session.hostId.isEmpty() ? "" : " · 电脑 ID " + session.hostId);
-            if (!session.gattDetail.isEmpty()) d2 = session.gattDetail + " · " + d2;
-            card.addView(Ui.label(this, d2, 12f, Ui.MUTED, false), Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, dp(5)));
-        } else if (!session.gattDetail.isEmpty()) {
-            card.addView(Ui.label(this, session.gattDetail, 12.5f, Ui.MUTED, false), Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, dp(5)));
-        }
-        String saved = "已保存的电脑配对：" + session.tokenCount() + " 台";
-        if (session.tokenCount() > 0) {
-            StringBuilder names = new StringBuilder();
-            for (String n : session.savedHosts().values()) {
-                if (names.length() > 0) names.append("、");
-                names.append(n == null || n.isEmpty() ? "未命名电脑" : n);
-            }
-            saved += "（" + names + "）";
-        }
-        card.addView(Ui.label(this, saved, 12.5f, Ui.MUTED, false), Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, dp(5)));
+        connDetailTv = Ui.label(this, "", 12.5f, Ui.MUTED, false);
+        connDetailTv.setLineSpacing(0, 1.15f);
+        card.addView(connDetailTv, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, dp(10)));
+        connSubDetailTv = Ui.label(this, "", 12f, Ui.MUTED, false);
+        connSubDetailTv.setLineSpacing(0, 1.15f);
+        card.addView(connSubDetailTv, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, dp(5)));
+        connSavedTv = Ui.label(this, "", 12.5f, Ui.MUTED, false);
+        connSavedTv.setLineSpacing(0, 1.15f);
+        card.addView(connSavedTv, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, dp(5)));
         add(card, 18);
 
-        pairEdit = null;
-        if (!connectMessage.isEmpty()) add(banner("! " + connectMessage, Ui.DANGER), 12);
-        if (!session.pairError.isEmpty() && session.isConnected()) add(banner("! " + session.pairError, Ui.DANGER), 12);
+        connErrorTv = banner("", Ui.DANGER);
+        connErrorTv.setVisibility(View.GONE);
+        add(connErrorTv, 12);
 
         LinearLayout btnRow = Ui.horizontal(this);
         TextView syncBtn = actionButton(authed ? "立即同步" : "等待连接…", authed, this::doSync);
@@ -1356,20 +1353,20 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
         restartBtn.setPadding(dp(18), dp(14), dp(18), dp(14));
         restartBtn.setBackground(Ui.shape(this, Ui.CARD_SOFT, 28f));
         restartBtn.setClickable(true);
-        restartBtn.setOnClickListener(v -> { connectMessage = ""; session.restartBridge(); toast("正在重新启动蓝牙服务…"); render(false); });
+        restartBtn.setOnClickListener(v -> { connectMessage = ""; session.restartBridge(); toast("正在重新启动蓝牙服务…"); if (page == PAGE_CONNECT && !session.authed && connStatusTv != null) refreshConnectLive(); else render(false); });
         ElasticTouch.attach(restartBtn, 0.96f, 18f, 12f);
         LinearLayout.LayoutParams b2 = Ui.lpWeight(1f, ViewGroup.LayoutParams.WRAP_CONTENT, 0);
         b2.leftMargin = dp(10);
         btnRow.addView(restartBtn, b2);
         add(btnRow, 14);
 
-        if (connected && !authed) {
+        if (!authed) {
+            // 配对码输入区在连接页始终存在：GATT 状态短暂变化/重连/心跳刷新都不会创建或销毁输入框。
             addSectionTitle("输入配对码");
-            if (!subscribed) {
-                addText("电脑已连上，正在等待通知通道就绪… 可以先输入 6 位配对码，就绪后会自动发送：", 13f, Ui.WARN, false, 8);
-            } else {
-                addText("在电脑端 Class Widgets 2 → 设置 → 插件 → 蓝牙换课 →「已配对的遥控端」点击「添加设备」→ 选择「手机」，查看独立窗口中显示的 6 位配对码：", 13f, Ui.MUTED, false, 8);
-            }
+            connPairHintTv = Ui.label(this, "", 13f, Ui.MUTED, false);
+            connPairHintTv.setLineSpacing(0, 1.18f);
+            add(connPairHintTv, 8);
+
             EditText edit = new EditText(this);
             pairEdit = edit;
             edit.setInputType(InputType.TYPE_CLASS_NUMBER);
@@ -1397,9 +1394,17 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
                 return false;
             });
             add(edit, 10);
-            boolean busy = session.pairing || session.pairPending;
-            add(actionButton(busy ? "正在配对…" : "配对这台电脑", !busy, () -> { submitPair(); }), 12);
-        } else if (authed) {
+
+            // 不使用会捕获初始 enabled 的 actionButton：按钮始终可点，是否处于配对中也由实时状态决定。
+            connPairBtn = Ui.label(this, "配对这台电脑", 15.5f, Ui.ON_ACCENT, true);
+            connPairBtn.setGravity(Gravity.CENTER);
+            connPairBtn.setPadding(dp(18), dp(14), dp(18), dp(14));
+            connPairBtn.setBackground(Ui.shape(this, Ui.ACCENT, 28f));
+            connPairBtn.setClickable(true);
+            connPairBtn.setOnClickListener(v -> { if (v.isEnabled()) submitPair(); });
+            ElasticTouch.attach(connPairBtn, 0.96f, 18f, 12f);
+            add(connPairBtn, 12);
+        } else {
             addText("已连上「" + (session.hostName.isEmpty() ? "电脑" : session.hostName) + "」，课表会自动保持同步。", 13f, Ui.MUTED, false, 14);
             add(buttonOutline("解除与这台电脑的绑定", Ui.DANGER, () -> dialog().setTitle("解除与这台电脑的绑定？")
                     .setMessage("会同时删除手机和这台电脑上的绑定记录；其它电脑的配对不受影响。")
@@ -1411,26 +1416,90 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
                         .setNegativeButton("取消", null)
                         .setPositiveButton("全部清除", (d, w) -> { pairText = ""; session.unpairAll(); toast("已清除本机全部配对"); render(false); }).show()), 12);
             }
-        } else {
-            add(infoCard("等待电脑连接", "1. 电脑蓝牙已打开，Class Widgets 2 正在运行，并且「手表课表 · CW2 Watch」插件已启用。\n2. 手机蓝牙已打开，并允许本应用使用「附近的设备」。\n3. 连上后这里会出现 6 位配对码输入框：在电脑端插件点击「添加设备」→ 选择「手机」，把独立窗口里显示的配对码输入即可。"), 16);
-            if (session.gattState == GattServerManager.STATE_ERROR) {
-                add(buttonOutline("重试蓝牙", Ui.ACCENT, () -> { connectMessage = ""; session.restartBridge(); toast("正在重新启动蓝牙服务…"); render(false); }), 14);
-            }
         }
 
-        addText("提示：电脑同一时刻只会连接一台设备。手机端「CW2 课表」与手表端 CW2Watch 共用同一个插件和 BLE 协议；电脑插件设置里新增了「优先连接手机」开关（默认开启），切换后电脑会自动重连偏好设备。", 12f, Ui.DIM, false, 22);
+        addText("提示：电脑同一时刻只会连接一台设备。手机端「CW2 课表」与手表端 CW2Watch 共用同一个插件和 BLE 协议；电脑端插件设置里的「优先连接手机」开关（默认开启）决定同时发现手机/手表时优先连接哪一类。", 12f, Ui.DIM, false, 22);
+        refreshConnectLive();
+    }
+
+    /**
+     * 连接页的原地刷新：只改文字、颜色、按钮启用状态。
+     * 不再对 content 做 removeAllViews()，因此输入框、键盘、光标和已输入的配对码不会被状态检测刷掉。
+     */
+    private void refreshConnectLive() {
+        if (connStatusTv == null || session == null) return;
+        boolean authed = session.authed;
+        boolean connected = session.isConnected();
+        boolean subscribed = session.gattState == GattServerManager.STATE_SUBSCRIBED;
+
+        if (connDot != null) {
+            int dotColor = authed ? Ui.ACCENT : (session.gattState == GattServerManager.STATE_ERROR ? Ui.DANGER : Ui.WARN);
+            connDot.setBackground(Ui.shape(this, dotColor, 10));
+        }
+        connStatusTv.setText(session.getStatusText());
+        connStatusTv.setTextColor(authed ? Ui.ACCENT : Ui.TEXT);
+
+        String detail = "本机：" + session.deviceName + " · " + session.deviceId;
+        String peer = session.getPeerName();
+        if (peer != null && !peer.isEmpty()) detail += "\n电脑：" + peer;
+        connDetailTv.setText(detail);
+
+        String d2 = "";
+        if (subscribed) {
+            d2 = "MTU " + session.getMtu() + (session.hostId.isEmpty() ? "" : " · 电脑 ID " + session.hostId);
+        }
+        if (!session.gattDetail.isEmpty()) d2 = d2.isEmpty() ? session.gattDetail : session.gattDetail + " · " + d2;
+        connSubDetailTv.setText(d2);
+        connSubDetailTv.setVisibility(d2.isEmpty() ? View.GONE : View.VISIBLE);
+
+        String savedText = "已保存的电脑配对：" + session.tokenCount() + " 台";
+        if (session.tokenCount() > 0) {
+            StringBuilder names = new StringBuilder();
+            for (String n : session.savedHosts().values()) {
+                if (names.length() > 0) names.append("、");
+                names.append(n == null || n.isEmpty() ? "未命名电脑" : n);
+            }
+            savedText += "（" + names + "）";
+        }
+        connSavedTv.setText(savedText);
+
+        String err = "";
+        if (!connectMessage.isEmpty()) err = "! " + connectMessage;
+        else if (!session.pairError.isEmpty() && connected) err = "! " + session.pairError;
+        if (connErrorTv != null) {
+            connErrorTv.setText(err);
+            connErrorTv.setVisibility(err.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+
+        if (connPairHintTv != null) {
+            String hint;
+            if (!connected) hint = "等待电脑连接中… 可以先输入 6 位配对码，电脑连上后会继续；连接后点击「配对这台电脑」。";
+            else if (!subscribed) hint = "电脑已连上，正在等待通知通道就绪… 可以先输入 6 位配对码，就绪后点击「配对这台电脑」。";
+            else hint = "在电脑端 Class Widgets 2 → 设置 → 插件 → 蓝牙换课 →「已配对的遥控端」点击「添加设备」→ 选择「手机」，查看独立窗口中显示的 6 位配对码：";
+            connPairHintTv.setText(hint);
+            connPairHintTv.setTextColor(connected && !subscribed ? Ui.WARN : Ui.MUTED);
+        }
+        if (connPairBtn != null) {
+            boolean busy = session.pairing || session.pairPending;
+            connPairBtn.setText(busy ? "正在配对…" : "配对这台电脑");
+            connPairBtn.setEnabled(!busy);
+            connPairBtn.setAlpha(busy ? 0.6f : 1f);
+            connPairBtn.setTextColor(Ui.ON_ACCENT);
+            connPairBtn.setBackground(Ui.shape(this, Ui.ACCENT, 28f));
+        }
     }
 
     private void submitPair() {
         String code = pairText == null ? "" : pairText.trim();
         if (code.length() != 6) {
             connectMessage = "请输入 6 位配对码";
-            render(false);
+            if (page == PAGE_CONNECT && connStatusTv != null) refreshConnectLive(); else render(false);
             return;
         }
         connectMessage = "";
         session.pair(code);
-        // 不在这里整页重建：配对状态回调会更新界面；重建会丢失输入焦点和键盘。
+        // 状态回调已原地刷新；不整页重建，输入框与键盘保持不动。
+        if (page == PAGE_CONNECT && connStatusTv != null) refreshConnectLive(); else render(false);
     }
 
     // ── 关于与更新 ─────────────────────────────────────────────
