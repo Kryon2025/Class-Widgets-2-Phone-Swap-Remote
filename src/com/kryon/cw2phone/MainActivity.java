@@ -1567,6 +1567,7 @@ public final class MainActivity extends Activity implements PhoneSession.Listene
         cl.setPadding(dp(18), dp(16), dp(18), dp(16));
         cl.setBackground(Ui.shape(this, Ui.CARD_SOLID, 22f));
         addChangelogItem(cl, "v" + appVersion, "当前测试版 · 2027-01-01", new String[]{
+                "连接稳定性：等待 GATT 服务真正注册完成（onServiceAdded）后再广播，避免电脑过早连上导致找不到 TX 通知特征（CharacteristicNotFound）；插件端也加入短暂重试",
                 "翻页笔：按钮发送按键时不再弹出 Toast 提示，改为触觉反馈——发送成功短震一下，发送失败双短震提示",
                 "修复：按钮只保留按压缩放与平滑回弹，不再跟随手指平移弹回；底栏玻璃滴恢复 LiquidGlassTabBar 原生裁剪、弹性与拖动吸附，避免拖动时溢出/拉扯变形",
                 "修复系统上岛：补全 Android 16 POST_PROMOTED_NOTIFICATIONS 权限；按 DSH Go 使用平台 Notification.Builder + android.requestPromotedOngoing=true + Notification.ProgressStyle + setShortCriticalText 提交 Live Updates；通知页新增「发送系统实时更新测试」「实时更新（上岛）设置」按钮与 canPostPromotedNotifications / hasPromotableCharacteristics 诊断",

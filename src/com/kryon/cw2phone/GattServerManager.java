@@ -129,6 +129,7 @@ public final class GattServerManager {
                 return;
             }
             setState(STATE_IDLE, "正在注册蓝牙服务…");
+            serviceAdded = false;
             boolean added;
             try {
                 if (!buildService()) {
@@ -144,8 +145,10 @@ public final class GattServerManager {
                 fail("注册 BLE 服务失败");
                 return;
             }
-            // 某些机型不会回调 onServiceAdded，广播不依赖服务注册完成也能开始
-            main.postDelayed(() -> { if (started && !advertising && connectedDevice == null) startAdvertising(); }, 300);
+            // 必须等服务真正注册完成再开始广播：过早广播会让电脑在 GATT 表尚未就绪时连上，
+            // start_notify 会报 CharacteristicNotFound（找不到 TX 通知特征）。
+            // 正常情况下由 onServiceAdded 立即启动；某些机型不回调时用较长的兜底定时器。
+            main.postDelayed(() -> { if (started && !advertising && connectedDevice == null) startAdvertising(); }, 1500);
         } catch (SecurityException se) {
             fail("缺少蓝牙权限（请允许“附近的设备”）");
         } catch (Exception e) {
@@ -154,6 +157,7 @@ public final class GattServerManager {
     }
 
     private BluetoothGattService service;
+    private boolean serviceAdded = false;
 
     private boolean buildService() {
         try {
@@ -201,6 +205,7 @@ public final class GattServerManager {
             try { s.close(); } catch (Exception ignored) { }
         }
         main.removeCallbacksAndMessages(null);
+        serviceAdded = false;
         setState(STATE_IDLE, "蓝牙服务已停止");
     }
 
@@ -386,8 +391,13 @@ public final class GattServerManager {
         @Override
         public void onServiceAdded(int status, BluetoothGattService svc) {
             Log.i(TAG, "onServiceAdded status=" + status);
-            if (status == BluetoothGatt.GATT_SUCCESS && started && connectedDevice == null) {
-                main.postDelayed(() -> { if (started && !advertising && connectedDevice == null) startAdvertising(); }, 50);
+            if (status == BluetoothGatt.GATT_SUCCESS) {
+                serviceAdded = true;
+                if (started && connectedDevice == null) {
+                    main.postDelayed(() -> { if (started && !advertising && connectedDevice == null) startAdvertising(); }, 50);
+                }
+            } else if (started) {
+                fail("注册 BLE 服务失败");
             }
         }
 
